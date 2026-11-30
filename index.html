@@ -5667,7 +5667,7 @@ function _saveAndConfirm(timeoutMs){
 }
 
 // ════════════════ v77 — PORTÃO DE VERSÃO (impede aba/versão antiga de salvar) ════════════════
-var APP_VERSION = 'v282';
+var APP_VERSION = 'v283';
 var _versionBlocked = false;
 function _verNum(v){ var m=/(\d+)/.exec(String(v||'')); return m?parseInt(m[1]):0; }
 async function _checkVersionGate(){
@@ -7773,11 +7773,26 @@ function renderPainelDesigner(){
 function _orderTemBaixa(oid){
   return (contasReceber||[]).some(c=>c&&c.origem==='pedido'&&String(c.origemId)===String(oid)&&(c.parcelas||[]).some(p=>p&&(p.pago||p.baixa)));
 }
+// v283 — regra do dono (30/11/2026): boleto ANTECIPADO pelo banco não aceita alteração. Além da
+// troca de forma, isso vale para os caminhos que permitiriam alterar por fora: estorno no Caixa
+// (o pedido volta a ser editável e a reedição do pagamento movia ou perdia a marca) e exclusão.
+// Devolvem a lista, em texto, das parcelas EM ABERTO marcadas como antecipadas ([] = nenhuma).
+function _contaAntecipadas(c){
+  return ((c&&c.parcelas)||[]).filter(p=>p&&!p.pago&&p.antecipado).map(p=>fmtMoney(p.valor)+(p.vencimento?' venc. '+fmtDate(p.vencimento):'')+(p.boleto?' (boleto '+p.boleto+')':''));
+}
+function _orderAntecipadas(oid){
+  const out=[]; (contasReceber||[]).forEach(c=>{ if(c&&c.origem==='pedido'&&String(c.origemId)===String(oid)) _contaAntecipadas(c).forEach(x=>out.push(x)); });
+  return out;
+}
+function _msgAntecipadoBloqueia(lista, oque){
+  return 'Há boleto ANTECIPADO pelo banco em aberto ('+lista.join('; ')+').\n\nBoleto antecipado não aceita alteração. Desfaça a antecipação no Financeiro (Contas a Receber, botão Antecipado) antes de '+oque+'.\n\nSe a conta não aparece em Contas a Receber (pedido pendente no Caixa), reaprove o pedido no Caixa primeiro: só contas aprovadas são listadas lá.\n\nNada foi alterado.';
+}
 function confirmDeleteOrder(){
   if(currentUser?.perfil!=='admin'){alert('Apenas o administrador pode excluir pedidos.');return;}
   if(!detailOrderId)return;
   const o=orders.find(x=>x.id===detailOrderId);if(!o)return;
   if(_orderTemBaixa(o.id)){ alert('🔒 Este pedido tem parcela(s) de conta a receber JÁ BAIXADA(S).\n\nExcluir apagaria recebimentos registrados. Estorne a(s) baixa(s) no Financeiro primeiro.'); return; } // v263 (A4)
+  { const _antO=_orderAntecipadas(o.id); if(_antO.length){ alert(_msgAntecipadoBloqueia(_antO, 'excluir o pedido')); return; } } // v283
   document.getElementById('confirm-msg').textContent=`Excluir o pedido "${o.num} — ${o.cliente}"? Esta ação não pode ser desfeita.`;
   document.getElementById('confirm-btn').onclick=()=>{
     const _id=detailOrderId;
@@ -7801,6 +7816,7 @@ function deleteOrderDirect(oid){
   if(currentUser?.perfil!=='admin'){alert('Apenas o administrador pode excluir pedidos.');return;}
   const o=orders.find(x=>String(x.id)===String(oid));if(!o)return;
   if(_orderTemBaixa(o.id)){ alert('🔒 Este pedido tem parcela(s) de conta a receber JÁ BAIXADA(S).\n\nExcluir apagaria recebimentos registrados. Estorne a(s) baixa(s) no Financeiro primeiro.'); return; } // v263 (A4)
+  { const _antO=_orderAntecipadas(o.id); if(_antO.length){ alert(_msgAntecipadoBloqueia(_antO, 'excluir o pedido')); return; } } // v283
   document.getElementById('confirm-msg').textContent=`Excluir o pedido "${o.num} — ${o.cliente}"? Esta ação não pode ser desfeita.`;
   document.getElementById('confirm-btn').onclick=()=>{
     orders=orders.filter(x=>x.id!==oid);
@@ -23651,6 +23667,23 @@ function sincronizarContasReceberDePedidos(orderId){
           return;
         }
         (ant.recebTrocas=ant.recebTrocas||[]).push({ts:Date.now(),por:'Sistema',descartado:true,motivo:'Pagamento re-editado no Caixa com outro valor — o ajuste de forma/vencimento do Financeiro foi descartado (o Caixa manda).'});
+        // v283 — BOLETO ÚNICO (troca conjunta): se a conta descartada dividia um boleto com outras, as
+        // contas irmãs ganham uma nota no histórico (uma só vez por conta descartada) — o boleto deixou
+        // de fechar e ninguém ficaria sabendo. Só registra; não mexe em parcela nem em valor.
+        try{
+          const _grp=new Set((ant.parcelas||[]).map(p=>p&&p.trocaConj).filter(Boolean));
+          if(_grp.size){
+            const _ref='desc_'+ant.id+'_'+[..._grp].sort().join(','); // por conta E por boleto: nova troca conjunta no futuro gera nota nova
+            // as contas deste MESMO pedido em blocos seguintes ainda não voltaram para contasReceber (estão em "antigas")
+            contasReceber.concat(antigas.filter((x,ix)=>ix>bi)).forEach(cr=>{
+              if(!cr || cr===ant || cr.id===ant.id) return;
+              if(!(cr.parcelas||[]).some(p=>p&&!p.pago&&p.trocaConj&&_grp.has(p.trocaConj))) return;
+              if(!Array.isArray(cr.recebTrocas)) cr.recebTrocas=[];
+              if(cr.recebTrocas.some(t=>t&&t.nota&&t.ref===_ref)) return;
+              cr.recebTrocas.push({ts:Date.now(),por:'Sistema',nota:true,ref:_ref,motivo:'O pedido '+_origemNum+', que dividia um boleto único com esta conta, teve o pagamento re-editado no Caixa com outro valor: a parte dele no boleto foi desfeita. Confira o boleto com o cliente.'});
+            });
+          }
+        }catch(_eN){}
       }
       const parcelas=b.parcelas.map((p,pi)=>{
         const ap=(ant&&ant.parcelas&&ant.parcelas[pi])||null;
@@ -24053,7 +24086,12 @@ function _finPassaFiltro(tipo, r, f){
     // aparece ao filtrar Boleto), além da forma da conta.
     const _nrm=s=>String(s||'').normalize('NFD').replace(/[̀-ͯ]/g,'').toLowerCase().trim();
     const _sel=f.formaArr.map(_nrm);
-    const _cand=[c.formaPag, _formaLabel(c.formaPag), p.forma, _formaLabel(p.forma)].filter(Boolean).map(_nrm);
+    // v283 (decisão do dono 30/11/2026) — em Contas a RECEBER o filtro de forma usa a FORMA ATUAL da
+    // parcela (p.forma, gravada pela troca de forma; sem ela, a da conta): conta em Convênio trocada
+    // para boleto aparece em Boleto e deixa de aparecer em Convênio. Em Contas a Pagar nada muda.
+    const _cand=(tipo==='receber'
+      ? [(p.forma||c.formaPag), _formaLabel(p.forma||c.formaPag)]
+      : [c.formaPag, _formaLabel(c.formaPag), p.forma, _formaLabel(p.forma)]).filter(Boolean).map(_nrm);
     if(!_cand.some(x=>_sel.indexOf(x)>=0)) return false;
   }
   if(f.emisDe && (!r.emissao || r.emissao<f.emisDe)) return false;
@@ -24230,12 +24268,16 @@ function _renderFinTabela(tipo, containerId, statusFilterId){
   const hoje=today();
   const rows=[];
   lista.forEach(c=>{
-    if(convF && (c.formaPag||'')!=='Convênio') return; // v108 — filtro só Convênio
+    // v108 — filtro só Convênio. v283 (decisão do dono 30/11/2026): em Contas a RECEBER vale a FORMA
+    // ATUAL de cada parcela — conta que era Convênio e foi trocada para boleto/PIX sai do filtro
+    // (a conferência é feita por parcela, logo abaixo). Em Contas a Pagar continua pela forma da conta.
+    if(convF && tipo!=='receber' && (c.formaPag||'')!=='Convênio') return;
     const nome = tipo==='pagar' ? (c.fornecedorNome||c.clienteNome||'—') : (c.clienteNome||c.fornecedorNome||'—');
     const id = c.origemNum ? ((tipo==='pagar'?'#':'Ped ')+c.origemNum) : ('#'+String(c.id||'').slice(-5));
     const emissao = c.dataEmissao ? c.dataEmissao : (c.criadoEm ? new Date(c.criadoEm).toISOString().slice(0,10) : ''); // v113 — Emissão = data de emissão da NF (da compra); fallback p/ data do lançamento
     const nparc=(c.parcelas||[]).length;
     (c.parcelas||[]).forEach((p,pi)=>{
+      if(convF && tipo==='receber' && _formaLbl(p.forma||c.formaPag||'')!=='Convênio') return; // v283 — forma ATUAL da parcela
       const venc=p.vencimento||'';
       const st = (c.formaPag==='bonificacao') ? 'bonificacao' : (p.pago?'pago':(venc&&venc<hoje?'vencido':'pendente')); // v127
       if(stF==='parcial'){ return; } // status por parcela não usa 'parcial'
@@ -24309,7 +24351,7 @@ function _renderFinTabela(tipo, containerId, statusFilterId){
         <td style="${td};text-align:center;color:var(--text-secondary)">${r.emissao?fmtDate(r.emissao):'—'}</td>
         <td style="${td};text-align:center;color:${r.st==='vencido'?'var(--st-bad-tx)':'var(--text-secondary)'}">${r.venc?fmtDate(r.venc):'—'}</td>
         <td style="${td};text-align:center;color:${r.st==='pago'?'var(--st-ok-tx)':'var(--text-tertiary)'}">${(()=>{ if(r.st!=='pago') return '—'; const d=(r.p.baixa&&r.p.baixa.data)||r.venc; return d?fmtDate(d):'—'; })()}</td>
-        <td style="${td}">${escapeHtml(_formaLabel(r.p.forma||r.c.formaPag))}${r.nparc>1?` <span style="font-size:9px;color:var(--text-tertiary)">${r.nparc}×</span>`:''}${(tipo==='receber'&&r.c.recebAjuste)?(()=>{ const lt=(r.c.recebTrocas||[]).filter(t=>!t.descartado).slice(-1)[0]; const era=lt&&lt.antes&&lt.antes[0]?_formaLbl(lt.antes[0].forma):''; return ` <span style="font-size:9px;padding:0 5px;border-radius:20px;background:var(--st-mid-bg);color:var(--st-mid-tx);font-weight:600;cursor:help" title="${escapeHtml('Forma/vencimento AJUSTADOS pelo Financeiro'+(r.c.recebAjuste.por?' por '+r.c.recebAjuste.por:'')+(r.c.recebAjuste.em?' em '+fmtDate(r.c.recebAjuste.em):'')+(era?' — era '+era:'')+'. O valor fechado não mudou; a evolução completa está no detalhe da conta.')}">ajustado</span>`; })():''}</td>
+        <td style="${td}">${escapeHtml(_formaLabel(r.p.forma||r.c.formaPag))}${r.nparc>1?` <span style="font-size:9px;color:var(--text-tertiary)">${r.nparc}×</span>`:''}${(tipo==='receber'&&r.c.recebAjuste)?(()=>{ const lt=(r.c.recebTrocas||[]).filter(t=>!t.descartado&&!t.nota).slice(-1)[0]; const era=lt&&lt.antes&&lt.antes[0]?_formaLbl(lt.antes[0].forma):''; return ` <span style="font-size:9px;padding:0 5px;border-radius:20px;background:var(--st-mid-bg);color:var(--st-mid-tx);font-weight:600;cursor:help" title="${escapeHtml('Forma/vencimento AJUSTADOS pelo Financeiro'+(r.c.recebAjuste.por?' por '+r.c.recebAjuste.por:'')+(r.c.recebAjuste.em?' em '+fmtDate(r.c.recebAjuste.em):'')+(era?' — era '+era:'')+'. O valor fechado não mudou; a evolução completa está no detalhe da conta.')}">ajustado</span>`; })():''}</td>
         <td style="${td};text-align:center">${r.nparc>1?(r.pi+1)+'/'+r.nparc:'única'}</td>
         <td style="${td};text-align:center"><span style="font-size:10px;font-weight:600;padding:1px 8px;border-radius:20px;color:${statusColor[r.st]};background:var(--bg-secondary)">${statusLabels[r.st]}</span>${(tipo==='receber'&&!r.p.pago&&r.p.antecipado)?`<br><span style="font-size:9px;font-weight:700;color:var(--text-info)" title="Recebimento ANTECIPADO pelo banco${r.p.antecipado.data?' em '+fmtDate(r.p.antecipado.data):''}${r.p.antecipado.por?' ('+escapeHtml(r.p.antecipado.por)+')':''} — o boleto segue em aberto com o cliente (a quitação ainda é nossa responsabilidade); o valor está FORA das projeções de recebimento e do fluxo de caixa">⚡ antecipado</span>`:''}</td>
       </tr>`).join('')}</tbody>
@@ -24337,6 +24379,8 @@ function _finAnteciparSelecionadas(){
     alvos.push({c,p});
   }
   if(!alvos.length) return;
+  { const _f=_finConjFora(sel.map(cb=>({contaId:cb.dataset.conta, parcIdx:parseInt(cb.dataset.parc)}))); // v283 — boleto único: avisa se só parte das cotas foi marcada
+    if(_f && !confirm('Atenção: a seleção inclui só PARTE de um boleto único (troca conjunta de vários pedidos).\n\nFicaram de fora: '+_f+'.\n\nOK = seguir só com as parcelas marcadas.\nCancelar = voltar e marcar todas as linhas do boleto.')) return; }
   const todasAnt=alvos.every(x=>x.p.antecipado);
   const tot=alvos.reduce((s,x)=>s+(parseFloat(x.p.valor)||0),0);
   if(todasAnt){
@@ -24482,6 +24526,10 @@ function confirmarBaixaLote(){
   var pct=(tipo==='pagar')?0:(parseFloat((document.getElementById('lote-taxa')||{}).value)||0);
   var obs=((document.getElementById('lote-obs')||{}).value||'').trim();
   var _lst=(tipo==='pagar')?contasPagar:contasReceber;
+  // v283 — janela defasada: reconfere TODAS as parcelas do lote antes de baixar qualquer uma (tudo ou nada)
+  var _selL=_loteState.rows.map(function(r){ return {contaId:r.contaId, parcIdx:r.parcIdx, valor:r.valor, venc:r.venc}; });
+  { var _mL=_baixaSelConfere(tipo, _selL); if(_mL){ alert(_mL); return; } }
+  if(tipo!=='pagar'){ var _fL=_finConjFora(_selL); if(_fL && !confirm('Atenção: o lote inclui só PARTE de um boleto único (troca conjunta de vários pedidos).\n\nFicaram de fora: '+_fL+'.\n\nOK = baixar só as parcelas do lote.\nCancelar = voltar e refazer a seleção.')) return; }
   var n=0, liquido=0;
   _loteState.rows.forEach(function(r){
     var c=_lst.find(function(y){ return y.id===r.contaId; }); if(!c) return;
@@ -24523,6 +24571,11 @@ function deleteContaPagar(id){
 }
 function deleteContaReceber(id){
   if(!_soAdminApaga()) return;
+  // v283 — mesmas travas da conta a pagar (v118) e da regra do antecipado: conta com BAIXA ou com
+  // boleto antecipado em aberto não é excluída (valor a receber não some do Financeiro).
+  const _cR=contasReceber.find(x=>x.id===id);
+  if(_cR && (_cR.parcelas||[]).some(p=>p&&(p.pago||p.baixa))){ alert('Esta conta já tem BAIXA registrada — não pode ser excluída.\n\nPara remover, primeiro ESTORNE a baixa (botão "Estornar selecionada").'); return; }
+  { const _antR=_contaAntecipadas(_cR); if(_antR.length){ alert(_msgAntecipadoBloqueia(_antR, 'excluir a conta')); return; } }
   if(!confirm('Excluir esta conta a receber?')) return;
   contasReceber = contasReceber.filter(x=>x.id!==id); renderFinAReceber(); renderFinPainel();saveData();
 }
@@ -24693,9 +24746,9 @@ function openContaDetalhe(tipo, contaId){
     <div style="max-height:160px;overflow:auto;font-size:11px">
       ${c.recebTrocas.map(t=>{
         const dt=t.ts?fmtDate(new Date(t.ts).toISOString().slice(0,10)):'—';
-        if(t.descartado) return `<div style="padding:6px 0;border-bottom:.5px solid var(--border);color:var(--st-bad-tx)">${dt} · ${escapeHtml(t.por||'—')} — ${escapeHtml(t.motivo||'ajuste descartado')}</div>`;
-        const fmt=arr=>(arr||[]).map(x=>escapeHtml(_formaLbl(x.forma))+' '+fmtMoney(x.valor)+(x.vencimento?' venc. '+fmtDate(x.vencimento):'')+(x.nsu?' NSU '+escapeHtml(x.nsu):'')).join(' + ')||'—';
-        return `<div style="padding:6px 0;border-bottom:.5px solid var(--border)"><b>${dt}</b> · por ${escapeHtml(t.por||'—')}<br><span style="color:var(--text-tertiary)">era:</span> ${fmt(t.antes)}<br><span style="color:var(--text-tertiary)">virou:</span> ${fmt(t.depois)}</div>`;
+        if(t.descartado||t.nota) return `<div style="padding:6px 0;border-bottom:.5px solid var(--border);color:var(--st-bad-tx)">${dt} · ${escapeHtml(t.por||'—')} — ${escapeHtml(t.motivo||'ajuste descartado')}</div>`; // v283 — t.nota = aviso do sistema (boleto único desfeito em conta irmã)
+        const fmt=arr=>(arr||[]).map(x=>escapeHtml(_formaLbl(x.forma))+' '+fmtMoney(x.valor)+(x.vencimento?' venc. '+fmtDate(x.vencimento):'')+(x.boleto?' boleto '+escapeHtml(x.boleto):'')+(x.nsu?' NSU '+escapeHtml(x.nsu):'')).join(' + ')||'—';
+        return `<div style="padding:6px 0;border-bottom:.5px solid var(--border)"><b>${dt}</b> · por ${escapeHtml(t.por||'—')}<br><span style="color:var(--text-tertiary)">era:</span> ${fmt(t.antes)}<br><span style="color:var(--text-tertiary)">virou:</span> ${fmt(t.depois)}${(t.conjunta&&t.conjunta.contas)?`<br><span style="color:var(--text-tertiary)">troca conjunta (${fmtMoney(t.conjunta.total)}):</span> ${t.conjunta.contas.map(x=>escapeHtml(x.rot||'—')+' '+fmtMoney(x.valor)).join(' + ')}`:''}</div>`;
       }).join('')}
     </div>`:''}
     <div class="modal-footer">
@@ -24723,7 +24776,7 @@ function _baixaParcelasElegiveis(tipo, contaPrincipalId, incluiOutras){
     }
     (c.parcelas||[]).forEach((p,pi)=>{
       if(p.pago) return;
-      out.push({contaId:c.id, descricao:c.descricao, parcIdx:pi, num:p.num||pi+1, valor:parseFloat(p.valor)||0, vencimento:p.vencimento, principal:mesma, forma:(p.forma||c.forma||c.formaPag||'')}); // v187 — forma vem da conta/parcela
+      out.push({contaId:c.id, descricao:c.descricao, parcIdx:pi, num:p.num||pi+1, valor:parseFloat(p.valor)||0, vencimento:p.vencimento, principal:mesma, forma:(p.forma||c.forma||c.formaPag||''), antecipado:!!p.antecipado}); // v187 — forma vem da conta/parcela · v283 — marca de antecipado
     });
   });
   return out;
@@ -24745,8 +24798,8 @@ function _renderBaixa(){
   const linhas=elegiveis.map(e=>{
     const def = parcIdx>=0 ? (e.contaId===contaId && e.parcIdx===parcIdx) : e.principal;
     return `<label style="display:flex;align-items:center;gap:8px;padding:6px 0;border-bottom:.5px solid var(--border);font-size:12px">
-      <input type="checkbox" class="baixa-parc" data-conta="${e.contaId}" data-parc="${e.parcIdx}" data-valor="${e.valor}" ${def?'checked':''} onchange="_recalcBaixa()" style="width:auto;margin:0">
-      <span style="flex:1">${escapeHtml(e.descricao||'')} — ${e.num}× ${fmtMoney(e.valor)} ${e.vencimento?'· venc. '+fmtDate(e.vencimento):''} · <span style="color:var(--text-secondary)">${escapeHtml(_formaLbl(e.forma))}</span>${e.principal?'':' <span style="color:var(--text-info);font-size:10px">(outra conta)</span>'}</span>
+      <input type="checkbox" class="baixa-parc" data-conta="${e.contaId}" data-parc="${e.parcIdx}" data-valor="${e.valor}" data-venc="${escapeHtml(e.vencimento||'')}" ${def?'checked':''} onchange="_recalcBaixa()" style="width:auto;margin:0">
+      <span style="flex:1">${escapeHtml(e.descricao||'')} — ${e.num}× ${fmtMoney(e.valor)} ${e.vencimento?'· venc. '+fmtDate(e.vencimento):''} · <span style="color:var(--text-secondary)">${escapeHtml(_formaLbl(e.forma))}</span>${e.antecipado?' <span style="font-size:10px;font-weight:700;color:var(--text-info)" title="Boleto antecipado pelo banco: não aceita troca de forma nem de vencimento">antecipado</span>':''}${e.principal?'':' <span style="color:var(--text-info);font-size:10px">(outra conta)</span>'}</span>
     </label>`;
   }).join('');
   document.getElementById('baixa-overlay').innerHTML=`<div class="modal" style="width:520px">
@@ -24776,7 +24829,7 @@ function _renderBaixa(){
       <div style="font-size:14px;font-weight:700;color:${ehReceber?'var(--st-ok-tx)':'var(--st-bad-tx)'}">${ehReceber?'Líquido recebido':'Líquido pago'}: <span id="baixa-liquido">R$ 0</span></div>
     </div>
     <div class="modal-footer" style="display:flex;align-items:center">
-      ${ehReceber?`<button onclick="_finTrocaAbrirDaBaixa()" title="Trocar a forma de recebimento e/ou o vencimento das parcelas em aberto desta conta — SEM dar baixa. Uso típico: conta em Convênio que fechou com o cliente em PIX/Boleto/Cartão com nova data. O valor não muda e a evolução fica no histórico." style="margin-right:auto;font-size:12px;color:var(--text-info);border-color:var(--text-info)">⇄ Trocar forma / vencimento</button>`:''}
+      ${ehReceber?`<button onclick="_finTrocaAbrirDaBaixa()" title="Trocar a forma de recebimento e/ou o vencimento das parcelas MARCADAS acima — SEM dar baixa. Uso típico: conta em Convênio que fechou com o cliente em PIX/Boleto/Cartão com nova data. Com parcelas de duas ou mais contas marcadas, a troca é conjunta (por exemplo, um boleto único para vários pedidos). O valor de cada conta não muda e a evolução fica no histórico." style="margin-right:auto;font-size:12px;color:var(--text-info);border-color:var(--text-info)">⇄ Trocar forma / vencimento</button>`:''}
       <button onclick="closeBaixaModal()" style="${ehReceber?'':'margin-left:auto'}">Cancelar</button>
       <button class="btn-primary" onclick="confirmarBaixa()">Confirmar baixa</button>
     </div>
@@ -24794,12 +24847,45 @@ function _recalcBaixa(){
   const l=document.getElementById('baixa-liquido'); if(l) l.textContent=fmtMoney(liquido);
 }
 function closeBaixaModal(){ document.getElementById('baixa-overlay').classList.remove('open'); _baixaState=null; }
+// v283 — GUARDA DA JANELA DEFASADA (revisão independente de 30/11/2026): a janela Receber/Baixar e o
+// lote guardam o ÍNDICE e o VALOR da parcela do momento em que abriram. Se, com a janela aberta,
+// outra pessoa recebeu a parcela ou trocou a forma (a troca renumera as parcelas), o índice passa a
+// apontar para outra parcela. Antes de baixar ou trocar, cada parcela marcada é reconferida: tem de
+// existir, estar em aberto, em conta aprovada, com o MESMO valor e o MESMO vencimento. Devolve o
+// texto do aviso ('' = tudo certo). sel = [{contaId, parcIdx, valor, venc}].
+function _baixaSelConfere(tipo, sel){
+  const lista=tipo==='pagar'?contasPagar:contasReceber;
+  for(const x of (sel||[])){
+    const c=lista.find(y=>y.id===x.contaId);
+    const p=c&&(c.parcelas||[])[x.parcIdx];
+    if(!c || !_contaAprovada(c) || !p || p.pago || Math.abs((parseFloat(p.valor)||0)-(parseFloat(x.valor)||0))>0.005 || (x.venc!==undefined && String(p.vencimento||'')!==String(x.venc||''))){
+      const _qual=(c?(((tipo==='pagar'?(c.fornecedorNome||c.clienteNome):(c.clienteNome||c.fornecedorNome))||'—')+(c.descricao?' — '+c.descricao:'')):'conta não encontrada')+' — '+fmtMoney(x.valor)+(x.venc?' venc. '+fmtDate(x.venc):'');
+      return '⚠ Uma das parcelas marcadas mudou depois que esta janela foi aberta (foi '+(tipo==='pagar'?'paga':'recebida')+', estornada ou teve forma/vencimento alterados em outra tela):\n\n'+_qual+'\n\nNada foi alterado. Feche esta janela e selecione de novo.';
+    }
+  }
+  return '';
+}
+// v283 — BOLETO ÚNICO (troca conjunta): cada parcela nascida de uma troca conjunta leva a marca
+// p.trocaConj. Devolve, em texto, as COTAS EM ABERTO do mesmo boleto que ficaram FORA da seleção
+// ('' = nenhuma). Serve de aviso antes de baixar, antecipar ou trocar só uma parte do boleto.
+function _finConjFora(sel){
+  try{
+    const marc=new Set((sel||[]).map(x=>x.contaId+'|'+x.parcIdx)); const ids=new Set();
+    (sel||[]).forEach(x=>{ const c=contasReceber.find(y=>y.id===x.contaId); const p=c&&(c.parcelas||[])[x.parcIdx]; if(p&&p.trocaConj) ids.add(p.trocaConj); });
+    if(!ids.size) return '';
+    const fora=[];
+    contasReceber.forEach(c=>(c.parcelas||[]).forEach((p,i)=>{ if(p&&!p.pago&&p.trocaConj&&ids.has(p.trocaConj)&&!marc.has(c.id+'|'+i)) fora.push(_finTrocaRot(c)+' '+fmtMoney(p.valor)+(p.boleto?' (boleto '+p.boleto+')':'')+(p.vencimento?' venc. '+fmtDate(p.vencimento):'')); }));
+    return fora.join('; ');
+  }catch(_e){ return ''; }
+}
 function confirmarBaixa(){
   if(!_baixaState) return;
   const tipo=_baixaState.tipo; const ehReceber=tipo==='receber';
   const lista=tipo==='pagar'?contasPagar:contasReceber;
-  const sel=[...document.querySelectorAll('.baixa-parc:checked')].map(cb=>({contaId:cb.dataset.conta, parcIdx:+cb.dataset.parc, valor:parseFloat(cb.dataset.valor)||0}));
+  const sel=[...document.querySelectorAll('.baixa-parc:checked')].map(cb=>({contaId:cb.dataset.conta, parcIdx:+cb.dataset.parc, valor:parseFloat(cb.dataset.valor)||0, venc:cb.dataset.venc}));
   if(!sel.length){ alert('Selecione ao menos uma parcela para dar baixa.'); return; }
+  { const _m=_baixaSelConfere(tipo, sel); if(_m){ alert(_m); return; } } // v283 — janela defasada: nada é baixado
+  if(ehReceber){ const _f=_finConjFora(sel); if(_f && !confirm('Atenção: a seleção inclui só PARTE de um boleto único (troca conjunta de vários pedidos).\n\nFicaram de fora: '+_f+'.\n\nOK = baixar só as parcelas marcadas.\nCancelar = voltar e marcar todas as linhas do boleto.')) return; }
   const bruto=sel.reduce((s,x)=>s+x.valor,0);
   const desconto=parseFloat(document.getElementById('baixa-desconto').value)||0;
   const taxa=parseFloat(document.getElementById('baixa-taxa').value)||0;
@@ -24858,9 +24944,203 @@ function _finTrocaAbrirDaBaixa(){
   const st=_baixaState; if(!st) return;
   // v252 — TROCA POR SELEÇÃO (reporte do dono 16/10, caso 101796/Rhb: 2 de 3 boletos marcados e a
   // troca puxava os 3): captura as parcelas MARCADAS desta conta ANTES de fechar o modal.
-  const selIdx=[...document.querySelectorAll('.baixa-parc:checked')].filter(cb=>cb.dataset.conta===st.contaId).map(cb=>+cb.dataset.parc);
-  closeBaixaModal();
-  _finTrocaAbrir(st.contaId, selIdx);
+  // v283 — TROCA CONJUNTA (reporte do dono 30/11/2026: três pedidos em Convênio do mesmo cliente
+  // fechados em UM boleto; com os três marcados, a troca abria só o primeiro). As parcelas marcadas
+  // são agrupadas POR CONTA: uma conta = troca de sempre; duas ou mais = troca conjunta.
+  const porConta=[]; const _selChk=[];
+  [...document.querySelectorAll('.baixa-parc:checked')].forEach(cb=>{
+    let g=porConta.find(x=>x.contaId===cb.dataset.conta);
+    if(!g){ g={contaId:cb.dataset.conta, idx:[]}; porConta.push(g); }
+    g.idx.push(+cb.dataset.parc);
+    _selChk.push({contaId:cb.dataset.conta, parcIdx:+cb.dataset.parc, valor:parseFloat(cb.dataset.valor)||0, venc:cb.dataset.venc});
+  });
+  { const _m=_baixaSelConfere('receber', _selChk); if(_m){ alert(_m); return; } } // janela defasada: não abre a troca sobre parcela errada
+  const contaPrinc=st.contaId;
+  let abriu=false;
+  if(porConta.length>1) abriu=_finTrocaAbrirConj(porConta);
+  else if(porConta.length===1) abriu=_finTrocaAbrir(porConta[0].contaId, porConta[0].idx); // a conta MARCADA (pode não ser a que abriu o modal)
+  else abriu=_finTrocaAbrir(contaPrinc, []);
+  if(abriu) closeBaixaModal(); // só fecha a janela Receber se a troca abriu — barrada, a seleção fica preservada
+}
+// v283 — rótulo curto da conta nas telas da troca conjunta
+function _finTrocaRot(c){ return c.origemNum?('Ped '+c.origemNum):(c.descricao||('#'+String(c.id||'').slice(-5))); }
+// v283 — RATEIO EXATO em centavos: V[i] = valor em troca da conta i; P[j] = valor da parcela nova j;
+// soma(V) === soma(P). Devolve a matriz a[i][j] (centavos da parcela j que cabem à conta i), na
+// proporção do valor de cada conta, com as DUAS somas fechando ao centavo: linha i = V[i] (o valor
+// da conta não muda) e coluna j = P[j] (a parcela nova fecha). Devolve null se algo não fechar.
+function _finTrocaRatear(V, P){
+  const A=V.length, K=P.length, T=V.reduce((s,x)=>s+x,0);
+  if(!A||!K||T<=0||P.reduce((s,x)=>s+x,0)!==T) return null;
+  if(V.some(x=>!Number.isInteger(x)||x<=0)||P.some(x=>!Number.isInteger(x)||x<=0)) return null;
+  const a=V.map(()=>P.map(()=>0)); const rest=V.slice();
+  for(let j=0;j<K;j++){
+    if(j===K-1){ for(let i=0;i<A;i++){ a[i][j]=rest[i]; rest[i]=0; } break; } // a última parcela fecha cada conta
+    let soma=0; const fr=[];
+    for(let i=0;i<A;i++){
+      const exato=V[i]*P[j]/T; const piso=Math.floor(exato+1e-9);
+      const q=Math.min(piso, rest[i]); a[i][j]=q; soma+=q; fr.push({i:i, f:exato-piso});
+    }
+    let falta=P[j]-soma;
+    if(falta<0) return null;
+    fr.sort((x,y)=>(y.f-x.f)||(x.i-y.i)); // centavos que sobram vão para as maiores frações
+    let voltas=0;
+    while(falta>0 && voltas<100000){
+      let deu=false;
+      for(const o of fr){ if(falta<=0) break; if(rest[o.i]-a[o.i][j]>0){ a[o.i][j]++; falta--; deu=true; } }
+      if(!deu) break; voltas++;
+    }
+    if(falta!==0) return null;
+    for(let i=0;i<A;i++) rest[i]-=a[i][j];
+  }
+  for(let i=0;i<A;i++){ if(a[i].some(x=>x<0)||a[i].reduce((s,x)=>s+x,0)!==V[i]) return null; }
+  for(let j=0;j<K;j++){ let s=0; for(let i=0;i<A;i++) s+=a[i][j]; if(s!==P[j]) return null; }
+  return a;
+}
+// v283 — abre a TROCA CONJUNTA: parcelas em aberto marcadas de DUAS OU MAIS contas do mesmo cliente.
+// grupos = [{contaId, idx:[índices das parcelas marcadas]}]. O total marcado é travado ao centavo e,
+// ao aplicar, cada conta recebe a sua parte das parcelas novas — o valor de cada conta NÃO muda.
+function _finTrocaAbrirConj(grupos){
+  if(!_temSetor('financeiro')){ alert('Apenas o setor financeiro pode trocar a forma de recebimento.'); return; }
+  const contas=[]; let chave=null;
+  for(const g of (grupos||[])){
+    const c=contasReceber.find(x=>x.id===g.contaId); if(!c) continue;
+    const s=new Set(g.idx||[]);
+    const idx=(c.parcelas||[]).map((p,i)=>(!p.pago&&s.has(i))?i:-1).filter(i=>i>=0);
+    if(!idx.length) continue;
+    const ch=c.clienteId||c.clienteNome||'';
+    if(chave===null) chave=ch;
+    else if(ch!==chave){ alert('A troca conjunta vale para contas do MESMO cliente.\n\nA seleção tem clientes diferentes — nada foi alterado.'); return; }
+    let cents=0;
+    for(const i of idx){
+      const p=c.parcelas[i]; const v=parseFloat(p.valor)||0; const ct=Math.round(v*100);
+      if(ct<=0 || Math.abs(v*100-ct)>0.001){ alert('A parcela de '+_finTrocaRot(c)+' ('+fmtMoney(v)+') não pode entrar na troca conjunta (valor zerado ou com fração de centavo).\n\nFaça a troca dessa conta separadamente — nada foi alterado.'); return; }
+      if(p.antecipado){ alert('A parcela de '+_finTrocaRot(c)+' ('+fmtMoney(v)+') está marcada como ANTECIPADA pelo banco.\n\nDesfaça a antecipação (botão Antecipado) antes de trocar a forma — nada foi alterado.'); return; }
+      cents+=ct;
+    }
+    contas.push({contaId:c.id, idx:idx, cents:cents, snap:idx.map(i=>({valor:parseFloat(c.parcelas[i].valor)||0, vencimento:c.parcelas[i].vencimento||''}))});
+  }
+  if(!contas.length){ alert('Nenhuma parcela em aberto na seleção.'); return; }
+  if(contas.length===1) return _finTrocaAbrir(contas[0].contaId, contas[0].idx);
+  { const _f=_finConjFora([].concat.apply([], contas.map(k=>k.idx.map(i=>({contaId:k.contaId, parcIdx:i}))))); if(_f && !confirm('Atenção: a seleção inclui só PARTE de um boleto único (troca conjunta anterior).\n\nFicaram de fora: '+_f+'.\n\nOK = trocar só as parcelas marcadas (as demais ficam como estão).\nCancelar = voltar e marcar todas as linhas do boleto.')) return; }
+  const totalC=contas.reduce((s,k)=>s+k.cents,0); const totalAberto=totalC/100;
+  // blocos iniciais = UMA parcela por forma atual, com o total daquela forma (o uso típico é unificar:
+  // vários pedidos em um boleto). Vencimento sugerido = o maior entre os atuais, nunca antes de hoje.
+  const gmap={}; const hoje=today();
+  contas.forEach(k=>{
+    const c=contasReceber.find(x=>x.id===k.contaId);
+    k.idx.forEach(i=>{
+      const p=c.parcelas[i];
+      const raw=p.forma||c.formaPag||''; const lbl=_formaLbl(raw);
+      const f=FORMAS_PAG.includes(raw)?raw:(FORMAS_PAG.includes(lbl)?lbl:FORMAS_PAG[0]);
+      if(!gmap[f]) gmap[f]={forma:f,cents:0,venc:hoje,bol:new Set(),nsus:new Set()};
+      gmap[f].cents+=Math.round((parseFloat(p.valor)||0)*100);
+      if((p.vencimento||'')>gmap[f].venc) gmap[f].venc=p.vencimento;
+      gmap[f].bol.add(String(p.boleto||'').trim()); gmap[f].nsus.add(String(p.nsu||c.nsu||'').trim());
+    });
+  });
+  // nº de boleto / NSU já gravados: se TODAS as parcelas da forma têm o mesmo, o editor já vem preenchido (não se perde ao só mudar o vencimento)
+  const blocos=Object.values(gmap).map(g=>({forma:g.forma,valor:g.cents/100,nsu:(g.nsus.size===1?[...g.nsus][0]:''),parcelas:[{num:1,valor:g.cents/100,vencimento:g.venc,pago:false,boleto:(g.bol.size===1?[...g.bol][0]:'')}]}));
+  _finTrocaCtx={conj:true, contas:contas, totalC:totalC, totalAberto:totalAberto, blocos:blocos};
+  const c0=contasReceber.find(x=>x.id===contas[0].contaId);
+  let ov=document.getElementById('fintroca-overlay');
+  if(!ov){ ov=document.createElement('div'); ov.id='fintroca-overlay'; ov.className='overlay'; ov.style.zIndex='480'; document.body.appendChild(ov); }
+  ov.innerHTML=`<div class="modal" style="width:580px;max-height:90vh;overflow-y:auto">
+    <h2>⇄ Trocar forma de recebimento — ${contas.length} contas</h2>
+    <div style="font-size:12px;color:var(--text-secondary);margin-bottom:6px">${escapeHtml((c0&&c0.clienteNome)||'—')}</div>
+    <div style="border:.5px solid var(--border);border-radius:6px;margin-bottom:8px;max-height:150px;overflow:auto">${contas.map(k=>{ const c=contasReceber.find(x=>x.id===k.contaId); return `<div style="display:flex;justify-content:space-between;gap:8px;padding:5px 10px;border-bottom:.5px solid var(--border);font-size:12px"><span><b>${escapeHtml(_finTrocaRot(c))}</b> <span style="color:var(--text-tertiary);font-size:10px">${k.idx.length} parcela(s) marcada(s)</span></span><span style="white-space:nowrap">${fmtMoney(k.cents/100)}</span></div>`; }).join('')}</div>
+    <div style="font-size:11px;color:var(--text-tertiary);margin-bottom:8px">Troca conjunta: a forma e os vencimentos abaixo valem para as ${contas.length} contas. Nada é baixado aqui e o valor de cada conta <b>não muda</b> — cada parcela nova é repartida entre as contas na proporção do valor de cada uma (um boleto único aparece em cada conta com o mesmo número e o mesmo vencimento). A soma das parcelas tem que bater ao centavo com o valor selecionado. Parcelas não marcadas ficam como estão.</div>
+    <div style="display:flex;justify-content:space-between;font-size:13px;margin-bottom:2px"><span>Valor selecionado (travado)</span><b>${fmtMoney(totalAberto)}</b></div>
+    <div id="fintroca-distrib" style="font-size:11px;margin-bottom:10px"></div>
+    <div id="fintroca-blocos"></div>
+    <button onclick="_peAddBloco()" style="font-size:12px;padding:5px 12px;margin-top:6px">+ Adicionar forma de pagamento</button>
+    <div class="modal-footer" style="margin-top:14px">
+      <button onclick="document.getElementById('fintroca-overlay').classList.remove('open');_finTrocaCtx=null">Cancelar</button>
+      <button class="btn-primary" onclick="_finTrocaSalvar()">✓ Aplicar troca</button>
+    </div>
+  </div>`;
+  _peOpen(_finTrocaCtx.blocos,'fintroca-blocos',totalAberto,_finTrocaDistrib);
+  ov.classList.add('open');
+  _finTrocaDistrib();
+  return true; // v283 — abriu (quem chamou só fecha a janela Receber neste caso)
+}
+// v283 — aplica a TROCA CONJUNTA. Tudo é validado e montado ANTES de tocar em qualquer conta; se
+// qualquer conferência falhar, nada é alterado. Cada conta guarda o próprio histórico (recebTrocas),
+// com a marca da troca conjunta e as contas que participaram.
+function _finTrocaSalvarConj(){
+  const ctx=_finTrocaCtx; if(!ctx||!ctx.conj) return;
+  if(!_temSetor('financeiro')){ alert('Apenas o setor financeiro pode trocar a forma de recebimento.'); return; }
+  const bls=(ctx.blocos||[]).filter(b=>(parseFloat(b.valor)||0)>0);
+  if(!bls.length){ alert('Adicione ao menos uma forma com valor.'); return; }
+  for(const b of bls){
+    const somaB=(b.parcelas||[]).reduce((s,p)=>s+(parseFloat(p.valor)||0),0);
+    if(Math.abs(somaB-(parseFloat(b.valor)||0))>0.005){ alert('Na forma "'+b.forma+'": a soma das parcelas ('+fmtMoney(somaB)+') não bate com o valor da forma ('+fmtMoney(parseFloat(b.valor)||0)+').\n\nAjuste ou use o ⚡ para regerar.'); return; }
+    for(const p of (b.parcelas||[])){ if(!p.vencimento){ alert('Informe o vencimento de todas as parcelas.'); return; } if(!((parseFloat(p.valor)||0)>0)){ alert('Na forma "'+b.forma+'" há parcela sem valor ou com valor negativo.\n\nPreencha o valor ou exclua a parcela.'); return; } }
+  }
+  // parcelas novas em centavos
+  const novasP=[];
+  bls.forEach(b=>{
+    const bnsu=(b.forma==='Cartão de Crédito'||b.forma==='Cartão de Débito')?String(b.nsu||'').trim():'';
+    (b.parcelas||[]).forEach(p=>{ const ct=Math.round((parseFloat(p.valor)||0)*100); if(ct>0) novasP.push({cents:ct, vencimento:p.vencimento, boleto:(p.boleto||'').trim(), forma:b.forma, nsu:bnsu}); });
+  });
+  const somaC=novasP.reduce((s,p)=>s+p.cents,0);
+  if(!novasP.length || somaC!==ctx.totalC){ alert('🚫 As parcelas somam '+fmtMoney(somaC/100)+', mas o valor travado da troca é '+fmtMoney(ctx.totalC/100)+'.\n\nO valor fechado com o cliente NÃO muda aqui — ajuste as parcelas até bater exatamente.'); return; }
+  // guarda de corrida: cada conta e cada parcela marcada têm de estar como estavam na abertura
+  const vivos=[];
+  for(const k of ctx.contas){
+    const c=contasReceber.find(x=>x.id===k.contaId);
+    let ok=!!c && _contaAprovada(c); // conta estornada no Caixa com o modal aberto também aborta
+    if(ok){ for(let n=0;n<k.idx.length;n++){ const p=(c.parcelas||[])[k.idx[n]]; const s=k.snap[n];
+      if(!p || p.pago || p.antecipado || !s || Math.abs((parseFloat(p.valor)||0)-s.valor)>0.005 || (p.vencimento||'')!==s.vencimento){ ok=false; break; } } }
+    if(!ok){ alert('⚠ Uma das contas mudou enquanto o modal estava aberto (parcela recebida, antecipada ou alterada).\n\nNada foi trocado — reabra a troca para recalcular.'); return; }
+    vivos.push({c:c, k:k});
+  }
+  if(!_vencLongeOk(bls, '', [].concat.apply([], ctx.contas.map(k=>k.snap)))) return; // v278 — vencimento um ano ou mais depois de hoje pede confirmação
+  const mat=_finTrocaRatear(ctx.contas.map(k=>k.cents), novasP.map(p=>p.cents));
+  if(!mat){ alert('⚠ Não foi possível repartir as parcelas entre as contas fechando ao centavo.\n\nNada foi trocado — confira os valores ou faça a troca conta a conta.'); return; }
+  // plano completo (nada aplicado ainda). conjId = marca do boleto único, gravada em cada parcela nova
+  // (p.trocaConj) para o sistema avisar quando só parte das cotas for baixada, antecipada ou trocada.
+  const conjId='tc'+Date.now();
+  const plano=vivos.map((v,i)=>{
+    const c=v.c, set=new Set(v.k.idx);
+    const pagas=(c.parcelas||[]).filter(p=>p.pago);
+    const mantidas=(c.parcelas||[]).filter((p,ix)=>!p.pago&&!set.has(ix));
+    const antes=(c.parcelas||[]).filter((p,ix)=>!p.pago&&set.has(ix)).map(p=>({forma:p.forma||c.formaPag||'',valor:parseFloat(p.valor)||0,vencimento:p.vencimento||'',boleto:p.boleto||'',nsu:p.nsu||''}));
+    const novas=[];
+    novasP.forEach((np,j)=>{ const ct=mat[i][j]; if(ct>0) novas.push(Object.assign({valor:+(ct/100).toFixed(2),vencimento:np.vencimento,pago:false,boleto:np.boleto,forma:np.forma,trocaConj:conjId+'_'+j}, np.nsu?{nsu:np.nsu}:{})); }); // marca POR PARCELA NOVA (cada boleto é um grupo): conjunta em 2 boletos não mistura as cotas de um com as do outro
+    return {c:c, pagas:pagas, mantidas:mantidas, antes:antes, novas:novas, cents:v.k.cents};
+  });
+  // conferência final: cada conta recebe exatamente o que tinha em troca
+  for(const pl of plano){
+    const sN=pl.novas.reduce((s,p)=>s+Math.round(p.valor*100),0);
+    if(!pl.novas.length || sN!==pl.cents){ alert('⚠ Conferência falhou em '+_finTrocaRot(pl.c)+' (o valor da conta mudaria).\n\nNada foi trocado.'); return; }
+  }
+  const linhas=plano.map(pl=>'• '+_finTrocaRot(pl.c)+' — '+fmtMoney(pl.cents/100)+': '+pl.novas.map(p=>_formaLbl(p.forma)+' '+fmtMoney(p.valor)+' venc. '+fmtDate(p.vencimento)+(p.boleto?' (boleto '+p.boleto+')':'')).join(' + '));
+  if(!confirm('Aplicar a troca conjunta em '+plano.length+' contas — total '+fmtMoney(ctx.totalC/100)+'?\n\n'+linhas.slice(0,12).join('\n')+(linhas.length>12?'\n… e mais '+(linhas.length-12)+' conta(s)':'')+'\n\nNada é baixado. O valor de cada conta não muda.')) return;
+  const por=(currentUser&&currentUser.name)||'—'; const ts=Date.now();
+  const conj={id:conjId, total:ctx.totalC/100, contas:plano.map(pl=>({id:pl.c.id, rot:_finTrocaRot(pl.c), valor:pl.cents/100}))};
+  // TUDO OU NADA também em memória: os vetores finais de TODAS as contas são montados em cópias e só
+  // então atribuídos; qualquer erro no meio devolve cada conta exatamente ao que era.
+  let finais=[];
+  try{
+    finais=plano.map(pl=>{
+      const abertasFinais=pl.mantidas.concat(pl.novas).sort((a,b2)=>String(a.vencimento||'').localeCompare(String(b2.vencimento||'')));
+      return { c:pl.c,
+        parcelas:pl.pagas.concat(abertasFinais).map((p,i)=>Object.assign({}, p, {num:i+1})),
+        trocas:(Array.isArray(pl.c.recebTrocas)?pl.c.recebTrocas:[]).concat([{ts:ts,por:por,antes:pl.antes,depois:pl.novas.map(p=>({forma:p.forma,valor:p.valor,vencimento:p.vencimento,boleto:p.boleto||'',nsu:p.nsu||''})),conjunta:conj}]),
+        era:{parcelas:pl.c.parcelas, temAj:Object.prototype.hasOwnProperty.call(pl.c,'recebAjuste'), aj:pl.c.recebAjuste, temTr:Object.prototype.hasOwnProperty.call(pl.c,'recebTrocas'), tr:pl.c.recebTrocas} };
+    });
+    finais.forEach(f=>{ f.c.parcelas=f.parcelas; f.c.recebAjuste={em:today(),por:por,ts:ts}; f.c.recebTrocas=f.trocas; });
+  }catch(_e){
+    finais.forEach(f=>{ try{ f.c.parcelas=f.era.parcelas; if(f.era.temAj) f.c.recebAjuste=f.era.aj; else delete f.c.recebAjuste; if(f.era.temTr) f.c.recebTrocas=f.era.tr; else delete f.c.recebTrocas; }catch(_e2){} });
+    alert('⚠ Erro ao aplicar a troca conjunta — nenhuma conta foi alterada.\n\nFeche a janela e tente de novo; se repetir, avise o suporte.'); return;
+  }
+  _finTrocaCtx=null; _peCtx=null;
+  const ovT=document.getElementById('fintroca-overlay'); if(ovT) ovT.classList.remove('open');
+  saveData();
+  const ctxR=_finCtxRender['receber']; if(ctxR) _renderFinTabela('receber',ctxR.containerId,ctxR.statusFilterId);
+  try{ renderFinPainel&&renderFinPainel(); }catch(_e){}
+  try{ renderFinFluxo&&renderFinFluxo(); }catch(_e){}
+  alert('✓ Forma de recebimento ajustada em '+plano.length+' contas.\n\nNada foi baixado — as contas seguem em aberto com a nova forma e os novos vencimentos.\nPara receber um boleto único, marque as linhas dele e use Receber selecionada(s).');
 }
 function _finTrocaAbrir(contaId, selIdx){
   const c=contasReceber.find(x=>x.id===contaId); if(!c) return;
@@ -24877,6 +25157,12 @@ function _finTrocaAbrir(contaId, selIdx){
     if(idxAbertasSel.length && idxAbertasSel.length<todasAbertas.length) trocaIdx=idxAbertasSel;
   }
   const abertas=trocaIdx?trocaIdx.map(i=>c.parcelas[i]):todasAbertas;
+  // v283 — regra do dono (30/11/2026): boleto marcado como ANTECIPADO pelo banco NÃO aceita alteração
+  // (antes a troca substituía a parcela e a marca sumia em silêncio — o valor voltava às projeções).
+  const _antT=abertas.filter(p=>p&&p.antecipado);
+  if(_antT.length){ alert('Esta troca inclui '+_antT.length+' parcela(s) marcada(s) como ANTECIPADA pelo banco ('+_antT.map(p=>fmtMoney(p.valor)+(p.vencimento?' venc. '+fmtDate(p.vencimento):'')).join('; ')+').\n\nBoleto antecipado não aceita alteração de forma nem de vencimento. Para trocar as demais, deixe marcadas na janela Receber somente as parcelas não antecipadas; ou desfaça a antecipação (botão Antecipado) antes de trocar.\n\nNada foi alterado.'); return; }
+  { const _ixT=trocaIdx||(c.parcelas||[]).map((p,i)=>(!p.pago)?i:-1).filter(i=>i>=0); const _f=_finConjFora(_ixT.map(i=>({contaId:contaId, parcIdx:i})));
+    if(_f && !confirm('Atenção: esta troca altera só PARTE de um boleto único (troca conjunta de vários pedidos).\n\nFicam de fora: '+_f+'.\n\nOK = trocar só esta parte (as demais ficam como estão).\nCancelar = voltar e marcar todas as linhas do boleto.')) return; }
   const nForaTroca=todasAbertas.length-abertas.length;
   const totalAberto=+abertas.reduce((s,p)=>s+(parseFloat(p.valor)||0),0).toFixed(2);
   // blocos iniciais = parcelas em aberto agrupadas pela forma atual (o financeiro parte do que existe)
@@ -24893,7 +25179,10 @@ function _finTrocaAbrir(contaId, selIdx){
   // trocaSnap = retrato (valor+vencimento) das parcelas selecionadas no momento da abertura: o salvar
   // confere índice a índice — se um sync reordenou/alterou a conta com o modal aberto, aborta.
   const trocaSnap=trocaIdx?trocaIdx.map(i=>({valor:parseFloat(c.parcelas[i].valor)||0,vencimento:c.parcelas[i].vencimento||''})):null;
-  _finTrocaCtx={contaId:contaId, totalAberto:totalAberto, blocos:Object.values(gmap), trocaIdx:trocaIdx, trocaSnap:trocaSnap};
+  // v283 — o retrato passa a ser tirado SEMPRE (também na troca da conta inteira): snapIdx/snapAll.
+  const snapIdx=trocaIdx||(c.parcelas||[]).map((p,i)=>(!p.pago)?i:-1).filter(i=>i>=0);
+  const snapAll=snapIdx.map(i=>({valor:parseFloat(c.parcelas[i].valor)||0,vencimento:c.parcelas[i].vencimento||''}));
+  _finTrocaCtx={contaId:contaId, totalAberto:totalAberto, blocos:Object.values(gmap), trocaIdx:trocaIdx, trocaSnap:trocaSnap, snapIdx:snapIdx, snapAll:snapAll};
   const nPagas=(c.parcelas||[]).filter(p=>p.pago).length;
   let ov=document.getElementById('fintroca-overlay');
   if(!ov){ ov=document.createElement('div'); ov.id='fintroca-overlay'; ov.className='overlay'; ov.style.zIndex='480'; document.body.appendChild(ov); }
@@ -24913,6 +25202,7 @@ function _finTrocaAbrir(contaId, selIdx){
   _peOpen(_finTrocaCtx.blocos,'fintroca-blocos',totalAberto,_finTrocaDistrib);
   ov.classList.add('open');
   _finTrocaDistrib();
+  return true; // v283 — abriu (quem chamou só fecha a janela Receber neste caso)
 }
 function _finTrocaDistrib(){
   if(!_finTrocaCtx) return;
@@ -24923,13 +25213,14 @@ function _finTrocaDistrib(){
 }
 function _finTrocaSalvar(){
   const ctx=_finTrocaCtx; if(!ctx) return;
+  if(ctx.conj){ _finTrocaSalvarConj(); return; } // v283 — troca conjunta (duas ou mais contas)
   const c=contasReceber.find(x=>x.id===ctx.contaId); if(!c) return;
   const bls=(ctx.blocos||[]).filter(b=>(parseFloat(b.valor)||0)>0);
   if(!bls.length){ alert('Adicione ao menos uma forma com valor.'); return; }
   for(const b of bls){
     const somaB=(b.parcelas||[]).reduce((s,p)=>s+(parseFloat(p.valor)||0),0);
     if(Math.abs(somaB-(parseFloat(b.valor)||0))>0.005){ alert('Na forma "'+b.forma+'": a soma das parcelas ('+fmtMoney(somaB)+') não bate com o valor da forma ('+fmtMoney(parseFloat(b.valor)||0)+').\n\nAjuste ou use o ⚡ para regerar.'); return; }
-    for(const p of (b.parcelas||[])){ if(!p.vencimento){ alert('Informe o vencimento de todas as parcelas.'); return; } }
+    for(const p of (b.parcelas||[])){ if(!p.vencimento){ alert('Informe o vencimento de todas as parcelas.'); return; } if(!((parseFloat(p.valor)||0)>0)){ alert('Na forma "'+b.forma+'" há parcela sem valor ou com valor negativo.\n\nPreencha o valor ou exclua a parcela.'); return; } } // v283 — parcela zerada/negativa não entra
   }
   const soma=bls.reduce((s,b)=>s+(parseFloat(b.valor)||0),0);
   if(Math.abs(soma-ctx.totalAberto)>0.005){ alert('🚫 As formas somam '+fmtMoney(soma)+', mas o valor travado da troca é '+fmtMoney(ctx.totalAberto)+'.\n\nO valor fechado com o cliente NÃO muda aqui — ajuste as parcelas até bater exatamente.'); return; }
@@ -24937,15 +25228,26 @@ function _finTrocaSalvar(){
   // MANTIDAS como estão. Guarda de corrida: se alguma selecionada foi recebida enquanto o modal
   // estava aberto, aborta (reabrir para recalcular) — nunca sobrescrever baixa.
   const _idxSet=Array.isArray(ctx.trocaIdx)&&ctx.trocaIdx.length?new Set(ctx.trocaIdx):null;
-  if(_idxSet){
-    for(let k=0;k<ctx.trocaIdx.length;k++){ const i=ctx.trocaIdx[k]; const p=(c.parcelas||[])[i]; const s=(ctx.trocaSnap||[])[k];
-      if(!p || p.pago || !s || Math.abs((parseFloat(p.valor)||0)-s.valor)>0.005 || (p.vencimento||'')!==s.vencimento){
-        alert('⚠ Esta conta mudou enquanto o modal estava aberto (parcela selecionada recebida ou alterada).\n\nNada foi trocado — reabra a troca para recalcular.'); return; } }
+  // v283 — a guarda de corrida vale SEMPRE (revisão independente de 30/11/2026): na troca da conta
+  // inteira não havia conferência — parcela recebida em outra tela com o modal aberto deixava a conta
+  // com a parcela recebida MAIS as novas (soma acima do valor da conta). Agora, nos dois modos, cada
+  // parcela do retrato tem de estar em aberto, com o mesmo valor e vencimento; e, na conta inteira, o
+  // conjunto de parcelas em aberto tem de ser exatamente o da abertura.
+  {
+    const sI=Array.isArray(ctx.snapIdx)?ctx.snapIdx:[], sA=Array.isArray(ctx.snapAll)?ctx.snapAll:[];
+    let mudou=!_contaAprovada(c) || !sI.length;
+    for(let k=0;k<sI.length&&!mudou;k++){ const p=(c.parcelas||[])[sI[k]]; const s=sA[k];
+      if(!p || p.pago || !s || Math.abs((parseFloat(p.valor)||0)-s.valor)>0.005 || (p.vencimento||'')!==s.vencimento) mudou=true; }
+    if(!mudou && !_idxSet && (c.parcelas||[]).filter(p=>p&&!p.pago).length!==sI.length) mudou=true;
+    if(mudou){ alert('⚠ Esta conta mudou enquanto o modal estava aberto (parcela recebida, alterada ou conta estornada no Caixa).\n\nNada foi trocado — reabra a troca para recalcular.'); return; }
   }
+  // v283 — boleto ANTECIPADO não aceita alteração (regra do dono 30/11/2026): reconfere no salvar,
+  // porque a antecipação pode ter sido marcada em outra tela com o modal aberto.
+  if((c.parcelas||[]).some((p,i)=>p&&!p.pago&&p.antecipado&&(!_idxSet||_idxSet.has(i)))){ alert('⚠ Uma parcela desta troca foi marcada como ANTECIPADA pelo banco.\n\nBoleto antecipado não aceita alteração — nada foi trocado. Reabra a troca sem essa parcela ou desfaça a antecipação.'); return; }
   if(!_vencLongeOk(bls, '', _idxSet?(ctx.trocaSnap||[]):(c.parcelas||[]).filter(p=>p&&!p.pago))) return; // v278 — vencimento um ano ou mais depois de hoje pede confirmação
   const pagas=(c.parcelas||[]).filter(p=>p.pago);
   const mantidas=_idxSet?(c.parcelas||[]).filter((p,i)=>!p.pago&&!_idxSet.has(i)):[];
-  const antes=(c.parcelas||[]).filter((p,i)=>!p.pago&&(!_idxSet||_idxSet.has(i))).map(p=>({forma:p.forma||c.formaPag||'',valor:parseFloat(p.valor)||0,vencimento:p.vencimento||''}));
+  const antes=(c.parcelas||[]).filter((p,i)=>!p.pago&&(!_idxSet||_idxSet.has(i))).map(p=>({forma:p.forma||c.formaPag||'',valor:parseFloat(p.valor)||0,vencimento:p.vencimento||'',boleto:p.boleto||'',nsu:p.nsu||''}));
   const novas=[];
   bls.forEach(b=>{
     // v227 — NSU do bloco de cartão viaja COM as parcelas (reporte do dono 14/09: convênio recebido em
@@ -24954,6 +25256,14 @@ function _finTrocaSalvar(){
     const bnsu=(b.forma==='Cartão de Crédito'||b.forma==='Cartão de Débito')?String(b.nsu||'').trim():'';
     (b.parcelas||[]).forEach(p=>{ novas.push(Object.assign({valor:parseFloat(p.valor)||0,vencimento:p.vencimento,pago:false,boleto:(p.boleto||'').trim(),forma:b.forma}, bnsu?{nsu:bnsu}:{})); });
   });
+  // v283 — boleto único: se a troca substitui cota(s) de UM mesmo boleto por UMA parcela (ex.: só o
+  // vencimento desta parte mudou), a parcela nova continua no grupo — o aviso de "parte do boleto"
+  // segue valendo ao baixar as demais. Estrutura diferente (mais parcelas ou grupos misturados) sai do grupo.
+  { const _subst=(c.parcelas||[]).filter((p,i)=>p&&!p.pago&&(!_idxSet||_idxSet.has(i)));
+    const _g=new Set(_subst.map(p=>p.trocaConj||''));
+    // só herda se continua sendo o MESMO boleto: mesma forma e mesmo número (cota que virou PIX, por exemplo, sai do grupo)
+    const _mesmo=_subst.every(p=>String(p.forma||c.formaPag||'')===String(novas[0]&&novas[0].forma||'') && String(p.boleto||'').trim()===String(novas[0]&&novas[0].boleto||'').trim());
+    if(novas.length===1 && _g.size===1 && !_g.has('') && _mesmo) novas[0].trocaConj=[..._g][0]; }
   const abertasFinais=mantidas.concat(novas).sort((a,b2)=>String(a.vencimento||'').localeCompare(String(b2.vencimento||''))); // v252 — mantidas + novas, por vencimento
   c.parcelas=pagas.concat(abertasFinais).map((p,i)=>Object.assign(p,{num:i+1}));
   const por=(currentUser&&currentUser.name)||'—';
@@ -36887,6 +37197,7 @@ function _estornarConta(tipo, contaId){
     if(contasReceber.some(cr=>cr.origem==='pedido'&&String(cr.origemId)===String(c.origemId)&&(cr.parcelas||[]).some(p=>p.pago))){
       alert('🔒 Este pedido tem baixa no Financeiro (já foi recebido).\n\nEstorne a baixa no Financeiro (Contas a Receber → abrir a conta → Estornar baixa) ANTES de estornar no Caixa.'); return;
     }
+    { const _antE=_orderAntecipadas(c.origemId); if(_antE.length){ alert(_msgAntecipadoBloqueia(_antE, 'estornar no Caixa')); return; } } // v283 — boleto antecipado: estorno barrado
     if(!confirm(`Estornar o pedido ${(o&&o.num)||c.origemNum||''} do Caixa?\n\nTodas as contas a receber dele saem do Financeiro e o pedido volta a ficar editável.\nReaprove no Caixa depois de ajustar.`)) return;
     if(o){ o.caixaFinalizado=false; o.caixaReprovado=false; o.caixaAprovadoEm=null; o.caixaAprovadoPor=null;
       if(!o.historico) o.historico=[]; o.historico.push({ts:Date.now(),por:currentUser?.name||'—',acao:'↩ Estornado do Caixa (voltou para edição).'}); }
@@ -36894,6 +37205,7 @@ function _estornarConta(tipo, contaId){
   } else {
     // v116 — bloqueia se este lançamento já foi baixado no Financeiro
     if((c.parcelas||[]).some(p=>p.pago)){ alert('🔒 Este lançamento tem baixa no Financeiro.\n\nEstorne a baixa primeiro (abrir a conta → Estornar baixa) antes de estornar no Caixa.'); return; }
+    if(tipo!=='pagar'){ const _antE2=_contaAntecipadas(c); if(_antE2.length){ alert(_msgAntecipadoBloqueia(_antE2, 'estornar no Caixa')); return; } } // v283
     if(!confirm(`Estornar este lançamento?\n${(c.descricao||'')} — ${fmtMoney(c.valor)}\n\nSai do Financeiro e fica editável; reaprove no Caixa depois.`)) return;
     c.statusCaixa='pendente'; delete c.caixaAprovadoEm; delete c.caixaAprovadoPor;
   }
@@ -37715,7 +38027,7 @@ function _peRender(){
         ${isConv?'':`<button onclick="_peGerar(${i})" style="font-size:11px;padding:3px 8px" title="Gerar N parcelas mensais (datas ficam editáveis)">⚡</button>`}
         ${(_peCtx.blocos.length>1&&!_mod)?`<button onclick="_peDelBloco(${i})" style="font-size:12px;padding:3px 7px;color:var(--st-bad-tx)">×</button>`:''}
       </div>
-      ${isCartao?`<div style="margin-bottom:8px"><input type="text" placeholder="NSU (cartão de crédito)" value="${b.nsu||''}" oninput="_peSetNsu(${i},this.value)" style="font-size:12px;padding:4px 6px;width:220px"></div>`:''}
+      ${isCartao?`<div style="margin-bottom:8px"><input type="text" placeholder="NSU (cartão de crédito)" value="${escapeHtml(b.nsu||'')}" oninput="_peSetNsu(${i},this.value)" style="font-size:12px;padding:4px 6px;width:220px"></div>`:''}
       ${b.forma==='Bonificação'?`<div style="font-size:11px;color:var(--text-tertiary);margin-bottom:6px">🎁 Parte bonificada da nota — registra, mas NÃO gera pagamento no Caixa/Financeiro.</div>`:''}
       ${isConv
         ? `<div style="display:grid;grid-template-columns:1fr 140px;gap:6px;align-items:center;margin-bottom:4px">
@@ -37727,7 +38039,7 @@ function _peRender(){
         <span style="font-size:11px">${pi+1}×</span>
         <input type="number" value="${p.valor||''}" oninput="_peSetParcValor(${i},${pi},this.value)" style="font-size:12px;padding:3px 5px">
         <input type="date" value="${p.vencimento||''}" oninput="_peSetParcVenc(${i},${pi},this.value)" style="font-size:12px;padding:3px 5px">
-        ${isBoleto?`<input type="text" placeholder="Nº boleto" value="${p.boleto||''}" oninput="_peSetParcBoleto(${i},${pi},this.value)" style="font-size:11px;padding:3px 5px">`:''}
+        ${isBoleto?`<input type="text" placeholder="Nº boleto" value="${escapeHtml(p.boleto||'')}" oninput="_peSetParcBoleto(${i},${pi},this.value)" style="font-size:11px;padding:3px 5px">`:''}
         ${b.parcelas.length>1?`<button onclick="_peDelParc(${i},${pi})" style="font-size:12px;color:var(--st-bad-tx)">×</button>`:'<span></span>'}
       </div>`).join('')}
       <button onclick="_peAddParc(${i})" style="font-size:11px;padding:3px 8px;margin-top:2px">+ Parcela</button>`}

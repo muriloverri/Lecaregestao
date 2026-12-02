@@ -1450,6 +1450,16 @@ setTimeout(function(){ var el=document.getElementById('boot-loader'); if(el && !
             </div>
             <!-- v259 — BASE (ordem do dono 04/11): base = veículo = excipiente são SINÔNIMOS (excipiente mais usado no oral; base/veículo no tópico). Marcado, o insumo entra na fórmula já como excipiente/QSP. -->
             <div id="ins-funcoes-info" style="font-size:12px;color:var(--text-secondary);margin-bottom:12px"></div><!-- v277 — funções do ativo (atribuídas nas subabas da aba Ativos) -->
+            <!-- v284 — PRÉ-DISPERSÃO (pedido do dono 02/12/2026): marcado = o ativo precisa ser diluído, levigado etc. antes de entrar
+                 na fórmula; abre o campo com o procedimento. O texto aparece (só leitura) no "Modo de preparo" de todo produto que
+                 usa este ativo e irá para o PDF de produção. Edita-se SOMENTE aqui, na ficha do ativo. -->
+            <div style="margin-bottom:12px">
+              <label style="display:flex;align-items:center;gap:8px;font-size:13px;cursor:pointer"><input type="checkbox" id="ins-predisp" onchange="_insPreDispVis()" style="width:auto;margin:0"> <b>Pré-dispersão</b> <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(o ativo precisa ser diluído, levigado ou preparado antes de entrar na fórmula)</span></label>
+              <div id="ins-predisp-box" style="display:none;margin-top:8px">
+                <div style="font-size:12px;font-weight:500;margin-bottom:4px">Como é feita a pré-dispersão deste ativo <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(aparece no modo de preparo dos produtos que usam este ativo)</span></div>
+                <textarea id="ins-predisp-modo" rows="4" style="width:100%;font-size:12px" placeholder="Descreva o procedimento: com o que diluir ou levigar, proporção, ordem, tempo, cuidados..."></textarea>
+              </div>
+            </div>
           </div>
           <!-- v174 — F1: capacidade da EMBALAGEM (filtra compatível com o QSP escolhido na venda) -->
           <div id="ins-f1-emb" style="display:none">
@@ -1522,7 +1532,10 @@ setTimeout(function(){ var el=document.getElementById('boot-loader'); if(el && !
           #cn-modal .form-group label{display:flex;align-items:flex-end;min-height:34px;line-height:1.25}
           #cn-modal.cn-so-consulta .modal > *:not(#cn-modal-title):not(#cn-ed-faixa):not(.modal-footer):not(.modal-x){pointer-events:none;opacity:.8} /* v278 — aberto só para consulta */
         </style>
-        <div class="modal" style="width:680px;max-width:95vw;max-height:88vh;overflow-y:auto">
+        <!-- v284 — modal MAIOR (pedido do dono 02/12/2026): 1080px (ou 96% da tela, o que for menor) para a composição caber
+             na largura; só a barra vertical. A causa da barra horizontal era o texto das linhas da composição, que não
+             quebrava (regra geral td{white-space:nowrap}) — as células de texto agora quebram linha (ver _cnRenderComp). -->
+        <div class="modal" style="width:1080px;max-width:96vw;max-height:92vh;overflow-y:auto">
           <h2 id="cn-modal-title">Nova fórmula</h2>
           <div id="cn-ed-faixa" style="display:none;font-size:12.5px;background:var(--st-mid-bg);color:var(--st-mid-tx);border:.5px solid var(--st-mid-bd);border-radius:8px;padding:9px 12px;margin-bottom:12px;line-height:1.5"></div><!-- v278 — trava de edição: quem está editando / somente consulta -->
           <div class="form-row">
@@ -1558,6 +1571,11 @@ setTimeout(function(){ var el=document.getElementById('boot-loader'); if(el && !
               <div class="form-group"><label>Cápsula de preferência</label><select id="cn-capstam" onchange="_cnInvPorTam()"><option value="">— escolher na venda</option><option value="00">00</option><option value="0">0</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option></select></div>
               <div class="form-group"><label>Invólucro <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(vazio = invólucro padrão do tamanho da cápsula)</span></label><div class="autocomplete-wrap"><input type="text" id="cn-inv-busca" placeholder="Buscar invólucro (ex: CAP 00...)" oninput="_cnInvSearch()" autocomplete="off"><div class="autocomplete-list" id="cn-inv-ac"></div></div></div>
             </div>
+            <!-- v284 — cápsulas por dose (decisão do dono 02/12/2026): quantas cápsulas formam uma dose; sai na ficha de rótulo do designer. Não entra no cálculo de custo nem de preço. -->
+            <div class="form-row">
+              <div class="form-group"><label>Cápsulas por dose <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(quantas cápsulas formam uma dose)</span></label><input type="number" min="1" step="1" id="cn-capsdose" value="1"></div>
+              <div class="form-group"></div>
+            </div>
           </div>
           <div id="cn-box-qsp" class="form-row">
             <div class="form-group"><label>QSP padrão <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(pré-preenchido na venda; editável lá)</span></label><input type="number" min="0" step="0.01" id="cn-qspv" placeholder="ex: 120"></div>
@@ -1592,7 +1610,9 @@ setTimeout(function(){ var el=document.getElementById('boot-loader'); if(el && !
           <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:12px"><input type="checkbox" id="cn-ativo" checked style="width:auto"> Fórmula ativa</label>
           <label style="display:flex;align-items:center;gap:6px;font-size:13px;margin-bottom:12px"><input type="checkbox" id="cn-pubcat" onchange="_cnPubAviso()" style="width:auto"> Publicar no Catálogo Lecare <span style="font-weight:400;text-transform:none;color:var(--text-tertiary);font-size:11px">(marcação — a ligação com a página dos clientes será feita em etapa futura)</span></label>
           <div id="cn-pub-aviso" style="display:none;font-size:11.5px;margin:-8px 0 12px 22px"></div>
-          <div class="modal-footer"><button id="cn-fechar-btn" onclick="closeCnModal()">Cancelar</button><button id="cn-ed-btn" class="btn-primary" style="display:none" onclick="_cnEdEditar()" title="Entrar na edição deste produto (se outro usuário já terminou)">Editar</button><button class="btn-primary" id="cn-salvar-btn" onclick="_cnEdSalvar()">Salvar fórmula</button></div>
+          <!-- v284 — botão "Modo de preparo" no fim do modal (pedido do dono 02/12/2026): abre o modal próprio (_cnMpAbrir). Fica no
+               rodapé, que continua ativo quando o produto está aberto só para consulta — nesse caso o modo de preparo abre só para leitura. -->
+          <div class="modal-footer"><button type="button" id="cn-mp-btn" onclick="_cnMpAbrir()" style="margin-right:auto" title="Modo de preparo deste produto e pré-dispersão dos ativos da fórmula">Modo de preparo</button><button id="cn-fechar-btn" onclick="closeCnModal()">Cancelar</button><button id="cn-ed-btn" class="btn-primary" style="display:none" onclick="_cnEdEditar()" title="Entrar na edição deste produto (se outro usuário já terminou)">Editar</button><button class="btn-primary" id="cn-salvar-btn" onclick="_cnEdSalvar()">Salvar fórmula</button></div>
         </div>
       </div>
       <!-- v130 — PÁGINA: Solicitação de Compra -->
@@ -2948,13 +2968,12 @@ setTimeout(function(){ var el=document.getElementById('boot-loader'); if(el && !
           <option value="linha">Linha Personalizada</option>
           <option value="anestesico">Anestésico</option>
         </select>
-        <select id="orc-crm-filter-mes" onchange="renderOrcamentosCrm()" style="font-size:12px;padding:5px 10px">
-          <option value="">Todos os meses</option>
-        </select>
+        <!-- v284 — o seletor "Todos os meses" saiu: o mês agora é escolhido nas ABAS DE MÊS abaixo das sub-abas (pedido do dono 02/12/2026) -->
         <span id="orc-crm-count" style="font-size:11px;color:var(--text-tertiary)"></span>
       </div>
     </div>
     <div class="des-tabs" id="orc-crm-tabs" style="margin-bottom:0"></div><!-- v191 — sub-abas Orçamentos/Vendidos/Perdidos -->
+    <div id="orc-crm-meses" style="padding:8px 12px 10px;border-bottom:.5px solid var(--border)"></div><!-- v284 — abas de ano e de mês, como na Gestão a Vista -->
     <div class="table-scroll">
       <table style="width:100%;border-collapse:collapse;font-size:12px">
         <thead id="orc-crm-thead"></thead><!-- v191 — colunas de data variam por sub-aba -->
@@ -5667,7 +5686,7 @@ function _saveAndConfirm(timeoutMs){
 }
 
 // ════════════════ v77 — PORTÃO DE VERSÃO (impede aba/versão antiga de salvar) ════════════════
-var APP_VERSION = 'v283';
+var APP_VERSION = 'v284';
 var _versionBlocked = false;
 function _verNum(v){ var m=/(\d+)/.exec(String(v||'')); return m?parseInt(m[1]):0; }
 async function _checkVersionGate(){
@@ -7710,6 +7729,13 @@ function renderPainelDesigner(){
   var casa=function(o){ return !busca || String(o.num||'').toLowerCase().indexOf(busca)>=0; };
   var semExec=0, comPend=0, achados=0;
   var fmtD=function(s){ try{ return fmtDate(s); }catch(_e){ return s||'—'; } };
+  // v284 — PDF de designer (ficha de rótulo) no card: só para pedido que NASCEU de orçamento do sistema (há orçamento
+  // com pedidoId igual ao id do pedido, comparado como texto) e que esteja APROVADO NO CAIXA. Índice montado uma vez por pintura.
+  // v284 — dispara a leitura da configuração das formas farmacêuticas (de onde vem a validade da ficha) ao desenhar o
+  // painel, sem esperar e sem repintar: assim o primeiro clique no botão não cai em "a configuração ainda está sendo carregada"
+  try{ if(!_ffCarregado && typeof _ffCarregar==='function') _ffCarregar(); }catch(_e){}
+  var _orcDoPed=Object.create(null);
+  (orcamentosCrm||[]).forEach(function(q){ if(q && q.detalhado && q.pedidoId!==null && q.pedidoId!==undefined && q.pedidoId!=='' && !_orcDoPed[String(q.pedidoId)]) _orcDoPed[String(q.pedidoId)]=q; });
   var colsHtml=g.cols.map(function(c){
     var exec=_dsgExecMap[c.id];
     // a cobrança do "em execução" é pela coluna INTEIRA — a busca só esconde cards, não muda o selo
@@ -7721,11 +7747,13 @@ function renderPainelDesigner(){
       var st=(o.statuses&&o.statuses.designer)||'Não iniciado';
       var sd=o.statusDates&&o.statusDates.designer;
       var emExec=execValida && String(exec.orderId)===String(o.id);
+      var _orcPd=_orcDoPed[String(o.id)]||null, _pdfDsg=!!(_orcPd && _pdPedidoAprovado(o)); // v284 — pedido nascido de orçamento do sistema e aprovado no Caixa
       return '<div style="border:1.5px solid '+(emExec?'var(--st-ok-tx)':'var(--border)')+';border-radius:10px;padding:8px 10px;margin-bottom:6px;background:'+(emExec?'var(--st-ok-bg,var(--bg-secondary))':'var(--bg-primary)')+'">'+
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
           '<span onclick="openDetailModal('+o.id+')" style="font-weight:700;font-size:12px;cursor:pointer" title="Abrir o pedido (leitura)">'+escapeHtml(o.num||'—')+'</span>'+
           (o.urgente?'<span class="badge b-urg" style="font-size:9px">URGENTE</span>':'')+
           (emExec?'<span style="font-size:9.5px;font-weight:700;color:var(--st-ok-tx)" title="Desde '+(exec.desde?new Date(exec.desde).toLocaleString('pt-BR'):'')+(exec.porNome?' — marcado por '+escapeHtml(exec.porNome):'')+'">▶ EM EXECUÇÃO</span>':'')+
+          (_pdfDsg?'<button onclick="_obPdfDesigner(\''+escapeHtml(_escJs(_orcPd.id))+'\')" title="Gerar PDF de designer" aria-label="Gerar PDF de designer" style="margin-left:auto;font-size:13px;line-height:1;padding:2px 8px;border:.5px solid var(--border-md);border-radius:10px;background:transparent;cursor:pointer;font-family:inherit">🎨</button>':'')+ /* v284 */
         '</div>'+
         '<div style="font-size:10.5px;color:var(--text-secondary);margin:1px 0 3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="'+escapeHtml(o.cliente||'')+'">'+escapeHtml(o.cliente||'—')+'</div>'+
         '<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">'+
@@ -12895,6 +12923,10 @@ function openInformarProdutos(oid){
   // pedido×expedição (caso 102579). Erro de cadastro pós-envio = correção estrutural via suporte.
   const _jaExpediu=(typeof _expSaiu==='function' && _expSaiu(o)) || (o.enviosHistorico||[]).some(e=>e && e.lista && (e.lista.itens||[]).length);
   if(_jaExpediu){ alert('🔒 Este pedido JÁ FOI EXPEDIDO — os produtos informados não podem mais ser alterados (nem pelo administrador).\n\nO registro do envio é o retrato do que saiu fisicamente; alterar o produto agora criaria divergência entre pedido e expedição. Erro de produto/cadastro depois do envio é correção estrutural: acione o suporte.'); return; }
+  // v284 — pedido NASCIDO DE ORÇAMENTO DO SISTEMA e já APROVADO NO CAIXA: os produtos não mudam mais, para NENHUM perfil
+  // (regra do dono 02/12/2026: para alterar, estornar o pedido no Caixa, alterar e aprovar de novo). Pedido importado
+  // do Opery (sem orçamento vinculado e sem "orc" nos itens) segue a regra da v118, logo abaixo, sem mudança.
+  { const _msgOrc=_pdTravaProdutosMsg(o); if(_msgOrc){ alert(_msgOrc); return; } }
   // v118 — depois que o pedido passou pelo CAIXA, só admin pode editar os produtos. Qualquer pendência deve ser resolvida ANTES do Caixa.
   const _passouCaixa = !!(o.caixaFinalizado && !o.caixaReprovado);
   if(_passouCaixa && currentUser.perfil!=='admin'){ alert('🔒 Este pedido já passou pelo CAIXA — os produtos não podem mais ser editados.\n\nQualquer pendência de produto tem que ser resolvida ANTES do Caixa. Para corrigir agora, só o administrador (peça a ele).'); return; }
@@ -12992,6 +13024,8 @@ function _ipUpdateResumo(){
 }
 async function saveItensPedido(){
   const o=orders.find(x=>String(x.id)===String(_ipOid)); if(!o){ closeInformarProdutos(); return; }
+  // v284 — mesma trava do abrir (cobre modal deixado aberto enquanto o Caixa aprovava): avisa, fecha o modal e NÃO grava
+  { const _msgOrcSv=_pdTravaProdutosMsg(o); if(_msgOrcSv){ alert(_msgOrcSv); closeInformarProdutos(); return; } }
   // v138 — mesma trava do abrir (cobre modal deixado aberto enquanto a expedição enviava)
   const _jaExpSv=(typeof _expSaiu==='function' && _expSaiu(o)) || (o.enviosHistorico||[]).some(e=>e && e.lista && (e.lista.itens||[]).length);
   if(_jaExpSv){ alert('🔒 Este pedido foi EXPEDIDO enquanto o modal estava aberto — os produtos não podem mais ser alterados.'); closeInformarProdutos(); return; }
@@ -13576,6 +13610,11 @@ function openInsumoModal(tipo, id){
   var _fi=document.getElementById('ins-funcoes-info'); // v277 — funções do ativo: só leitura na ficha (atribuídas nas subabas da aba Ativos)
   if(_fi){ var _fl=x?_insFuncoes(x).map(_insFnLbl):[]; _fi.innerHTML='<b>Funções na formulação:</b> '+(_fl.length?escapeHtml(_fl.join(' · ')):'nenhuma — entra só como ativo')+' <span style="color:var(--text-tertiary);font-size:11px">(atribuídas nas subabas Essência, Base e Excipiente da aba Ativos)</span>'; }
   var _up=document.getElementById('ins-unidpad'); if(_up) _up.value=(x&&x.unidadePadrao)||'';
+  // v284 — pré-dispersão do ativo (marcação + procedimento)
+  var _pdC=document.getElementById('ins-predisp'), _pdT=document.getElementById('ins-predisp-modo');
+  if(_pdC) _pdC.checked=!!(ehIns && x && x.preDispersao);
+  if(_pdT) _pdT.value=(ehIns && x && x.preDispersaoModo)?String(x.preDispersaoModo):'';
+  _insPreDispVis();
   _setV('ins-capacidade', x&&x.capacidade); var _cu=document.getElementById('ins-capun'); if(_cu) _cu.value=(x&&x.capacidadeUn)||'mL';
   _setV('ins-rotulo', x&&x.custoRotulo); // v259 — rótulo da embalagem
   // v272 — TIPO DE EMBALAGEM (só o administrador define) + botões Rótulo e Logística (modais; embalagem nova: salve primeiro)
@@ -13674,6 +13713,17 @@ function saveInsumo(){
     estoqueQtd:_num('ins-estoque'), // v187 — quantidade em estoque
     nomeComercial:(document.getElementById('ins-nomecom')?.value||'').trim() }; // v188 — nome p/ o cliente no PDF do orçamento
   if(_tipoEmbNovo!==undefined) extra.tipoEmb=_tipoEmbNovo; // v272 — só o administrador grava o tipo (para os demais a chave nem entra: o valor existente fica intacto)
+  // v284 — PRÉ-DISPERSÃO (só ativo): marcação + procedimento. Desmarcar NÃO apaga o texto (fica guardado,
+  // sem efeito, para o caso de a marcação voltar). Carimbo de quem alterou e quando.
+  if(_insTipo==='insumo'){
+    var _pdM=!!((document.getElementById('ins-predisp')||{}).checked);
+    var _pdTx=String((document.getElementById('ins-predisp-modo')||{}).value||'').replace(/\r\n/g,'\n').trim();
+    if(_pdM && !_pdTx && !confirm('Pré-dispersão marcada SEM o procedimento descrito.\n\nO modo de preparo dos produtos com este ativo vai mostrar que ele pede pré-dispersão, mas sem dizer como fazer.\n\nSalvar assim mesmo?')) return;
+    var _xPd=_insEditId?(insumos||[]).find(function(p){ return p.id===_insEditId; }):null;
+    var _pdMudou=!_xPd || (!!_xPd.preDispersao)!==_pdM || String(_xPd.preDispersaoModo||'')!==_pdTx;
+    extra.preDispersao=_pdM; extra.preDispersaoModo=_pdTx;
+    if(_pdMudou && (_pdM || _pdTx || (_xPd && (_xPd.preDispersao || _xPd.preDispersaoModo)))){ extra.preDispersaoEm=Date.now(); extra.preDispersaoPor=(currentUser&&currentUser.name)||''; }
+  }
   if(_insEditId){
     var x=(insumos||[]).find(function(p){ return p.id===_insEditId; });
     if(x){ x.nome=nome; x.unidade=unidade; x.categoria=categoria; if(codigo) x.codigo=codigo; Object.assign(x, extra); }
@@ -13684,6 +13734,12 @@ function saveInsumo(){
   closeInsumoModal(); renderCatSimples(_insTipo); _cnVigiaInvalidar(); saveData(); // v258 — custo/markup mudou → farol recalcula
   // v260 — ficha salva com o modal da fórmula aberto (aberta pela composição): re-pinta o preço padrão
   try{ if(document.getElementById('cn-modal')?.classList.contains('open') && _cnEditId){ _cnPvSugRefresh((catalogoNovo||[]).find(function(x){ return x.id===_cnEditId; })); } }catch(_e){}
+  try{ _cnMpRefresh(); }catch(_e){} // v284 — "Modo de preparo" aberto: a pré-dispersão do ativo recém-salvo aparece na hora
+}
+// v284 — mostra/esconde o campo do procedimento conforme a marcação de pré-dispersão
+function _insPreDispVis(){
+  var c=document.getElementById('ins-predisp'), b=document.getElementById('ins-predisp-box');
+  if(b) b.style.display=(c && c.checked)?'':'none';
 }
 // ═══════════ v272 — TIPOS DE EMBALAGEM × FORMAS FARMACÊUTICAS (ordem do dono 18/11/2026) ═══════════
 // Modelo NOVO (substitui o formasFarm[] por embalagem da v258):
@@ -13704,8 +13760,27 @@ var _ff=null, _ffCarregado=false, _ffCarregando=null, _ffErro='';
 function _ffAdmin(){ return !!(currentUser && currentUser.perfil==='admin'); }
 function _ffPadrao(){
   return { tipos:FF_TIPOS_PADRAO.map(function(t){ return {id:t[0], nome:t[1]}; }),
-           formas:Object.keys(CN_FORMAS_LBL).map(function(k){ return {id:k, nome:CN_FORMAS_LBL[k], caps:(k==='capsula'), tipos:[], perdas:FF_PERDAS_PADRAO, custoFixo:0, markupFixo:0, anest:(k==='anestesico'), veiculo:_ffVeicPadrao(k, k==='capsula')}; }),
+           formas:Object.keys(CN_FORMAS_LBL).map(function(k){ return {id:k, nome:CN_FORMAS_LBL[k], caps:(k==='capsula'), tipos:[], perdas:FF_PERDAS_PADRAO, custoFixo:0, markupFixo:0, anest:(k==='anestesico'), veiculo:_ffVeicPadrao(k, k==='capsula'), validade:null, validadeUn:'dias'}; }), // v284 — validade padrão: de fábrica, não definida
            _ts:0 };
+}
+// v284 — VALIDADE PADRÃO POR FORMA FARMACÊUTICA (decisão do dono 02/12/2026): cada forma guarda o prazo de validade
+// dos seus produtos ("validade": inteiro maior que zero, ou null = não definida) e a unidade ("validadeUn": 'dias' ou
+// 'meses'; padrão 'dias'). O prazo é contado da fabricação e sai na ficha de rótulo do designer.
+// Valor gravado: só inteiro maior que zero vale; qualquer outra coisa conta como não definida (null).
+function _ffValidadeNum(v){ if(v===null || v===undefined || v==='') return null; var n=Number(v); return (isFinite(n) && n>0 && Math.floor(n)===n)?n:null; }
+function _ffValidadeUn(u){ return (u==='meses')?'meses':'dias'; }
+// v284 — leitura do campo do formulário: vazio é permitido (não definida); texto, zero, negativo ou número quebrado não passa
+function _ffValidadeLer(txt){
+  var t=String(txt==null?'':txt).trim().replace(',', '.');
+  if(t==='') return { ok:true, valor:null };
+  var n=Number(t);
+  if(!(isFinite(n) && n>0 && Math.floor(n)===n)) return { ok:false, valor:null };
+  return { ok:true, valor:n };
+}
+// v284 — texto do prazo ("90 dias", "6 meses"); sem validade cadastrada devolve ''
+function _ffValidadePrazoTxt(validade, un){
+  var n=_ffValidadeNum(validade); if(n===null) return '';
+  return (_ffValidadeUn(un)==='meses')?(n+(n===1?' mês':' meses')):(n+(n===1?' dia':' dias'));
 }
 // Saneia o que veio do banco: listas sempre listas, ids/nomes texto, sem duplicata, tipos da forma só os que existem.
 var _FF_ID_OK=/^[A-Za-z0-9_-]{1,40}$/;
@@ -13724,7 +13799,9 @@ function _ffNorm(v){
       // v276 — custo e linha (vieram da antiga "Categoria do produto"); a forma Anestésico é SEMPRE linha anestésico, como a Cápsulas é sempre por cápsulas
       perdas:_ffNum(f&&f.perdas, FF_PERDAS_PADRAO), custoFixo:_ffNum(f&&f.custoFixo, 0), markupFixo:_ffNum(f&&f.markupFixo, 0), anest:(id==='anestesico')?true:!!(f&&f.anest),
       // v277 — veículo que a forma pede: 'excipiente' (sólidos) ou 'base' (líquidos e semissólidos); sem gravação vale o padrão (cápsulas, scoop e comprimido = excipiente)
-      veiculo:(f&&(f.veiculo==='excipiente'||f.veiculo==='base'))?f.veiculo:_ffVeicPadrao(id, (id==='capsula')?true:!!(f&&f.caps))});
+      veiculo:(f&&(f.veiculo==='excipiente'||f.veiculo==='base'))?f.veiculo:_ffVeicPadrao(id, (id==='capsula')?true:!!(f&&f.caps)),
+      // v284 — validade padrão da forma: preservada na leitura (campo que não entra aqui é descartado); valor inválido = não definida
+      validade:_ffValidadeNum(f&&f.validade), validadeUn:_ffValidadeUn(f&&f.validadeUn)});
   });
   return o;
 }
@@ -13735,9 +13812,22 @@ function _ffTipo(id){ if(!id) return null; var l=_ffTipos(); for(var i=0;i<l.len
 function _ffTipoNome(id){ var t=_ffTipo(id); return t?t.nome:''; }
 function _ffFormas(){ return _ffGet().formas||[]; }
 function _ffForma(id){ if(!id) return null; var l=_ffFormas(); for(var i=0;i<l.length;i++){ if(l[i].id===id) return l[i]; } return null; }
+// v284 — validade padrão da forma em texto: "90 dias" / "6 meses"; forma inexistente ou sem validade cadastrada = ''
+function _ffValidadeTxt(formaId){ var f=_ffForma(formaId); return f?_ffValidadePrazoTxt(f.validade, f.validadeUn):''; }
 function _ffTiposDaForma(fm){ var f=_ffForma(fm); return f?(f.tipos||[]).filter(function(id){ return !!_ffTipo(id); }):[]; }
 // Produto em CÁPSULAS? (única regra de cálculo ligada à forma — vale para a chave histórica e para forma nova marcada)
 function _cnEhCaps(fm){ if(fm==='capsula') return true; var f=_ffForma(fm); return !!(f&&f.caps); }
+// v284 — CÁPSULAS POR DOSE (decisão do dono 02/12/2026): quantas cápsulas formam uma dose. Inteiro igual ou maior que 1;
+// sem gravação (ou valor inválido gravado) vale 1. É informação de rótulo: não entra no cálculo de custo nem de preço.
+function _cnCapsDoseNum(v){ var n=Number(v); return (v!==null && v!==undefined && v!=='' && isFinite(n) && n>=1 && Math.floor(n)===n)?n:1; }
+// v284 — leitura do campo do formulário: vazio = 1 (padrão); zero, negativo, quebrado ou texto não passa
+function _cnCapsDoseLer(txt){
+  var t=String(txt==null?'':txt).trim().replace(',', '.');
+  if(t==='') return { ok:true, valor:1 };
+  var n=Number(t);
+  if(!(isFinite(n) && n>=1 && Math.floor(n)===n)) return { ok:false, valor:null };
+  return { ok:true, valor:n };
+}
 // Tipo de embalagem VÁLIDO da embalagem ('' = sem tipo; tipo que foi excluído do cadastro conta como sem tipo)
 function _embTipoDe(e){ var id=e&&e.tipoEmb; return (id && _ffTipo(id))?id:''; } // a regra por categoria (kit/tampa têm tipo) está em _embPrecisaTipo
 function _ffCarregar(){
@@ -13830,6 +13920,8 @@ function renderFormasFarm(){
       '<td style="'+td+';text-align:right;white-space:nowrap">'+num(f.perdas,0)+'%</td>'+
       '<td style="'+td+';text-align:right;white-space:nowrap">R$ '+num(f.custoFixo,2)+'</td>'+
       '<td style="'+td+';text-align:right;white-space:nowrap">'+num(f.markupFixo,0)+'%</td>'+
+      // v284 — validade padrão da forma (contada da fabricação; sai na ficha de rótulo do designer)
+      '<td style="'+td+';white-space:nowrap">'+(_ffValidadeTxt(f.id)?escapeHtml(_ffValidadeTxt(f.id)):'<span style="font-size:11.5px;color:var(--text-tertiary)" title="Sem validade cadastrada, a ficha de rótulo do designer sai sem a data de validade">não definida</span>')+'</td>'+
       '<td style="'+td+'">'+(ts.length?ts.map(function(id){ return chip(_ffTipoNome(id)); }).join(''):'<span style="font-size:11.5px;color:var(--st-mid-tx);font-weight:600" title="Sem tipo marcado, nenhuma embalagem pode ser escolhida no orçamento para os produtos desta forma">nenhum tipo marcado</span>')+'</td>'+
       '<td style="'+td+';text-align:right">'+uso.toLocaleString('pt-BR')+'</td>'+
       '<td style="'+td+';text-align:center;white-space:nowrap">'+(adm?(btn('Editar','_ffFormaAbrir(\''+f.id+'\')')+' '+btn('Excluir','_ffFormaExcluir(\''+f.id+'\')',true)):'—')+'</td></tr>';
@@ -13847,8 +13939,9 @@ function renderFormasFarm(){
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px"><div style="font-size:13px;font-weight:700">Formas farmacêuticas</div>'+(adm?'<button class="btn-primary" onclick="_ffFormaAbrir()">+ Cadastrar forma</button>':'')+'</div>'+
     '<div class="table-scroll" style="margin-bottom:22px"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--bg-secondary)"><th style="'+th+'">Forma farmacêutica</th><th style="'+th+'" title="Como o orçamento calcula a quantidade do produto">Quantidade no orçamento</th><th style="'+th+'" title="Função que o ativo precisa ter para ser o veículo de uma fórmula nova desta forma">Veículo</th>'+
       '<th style="'+th+';text-align:right" title="% de perdas aplicada na quantidade de matéria-prima">Perdas</th><th style="'+th+';text-align:right" title="Custo fixo somado ao custo de cada produto desta forma">Custo fixo</th><th style="'+th+';text-align:right" title="Markup aplicado sobre o custo fixo">Markup do custo fixo</th>'+
+      '<th style="'+th+'" title="Prazo de validade padrão dos produtos desta forma, contado da fabricação">Validade</th>'+ /* v284 */
       '<th style="'+th+'">Tipos de embalagem aceitos</th><th style="'+th+';text-align:right">Produtos</th><th style="'+th+';text-align:center">Ações</th></tr></thead><tbody>'+
-      (linhasF||'<tr><td colspan="9" style="padding:18px;text-align:center;color:var(--text-tertiary);font-size:12px">Nenhuma forma cadastrada.</td></tr>')+'</tbody></table></div>'+
+      (linhasF||'<tr><td colspan="10" style="padding:18px;text-align:center;color:var(--text-tertiary);font-size:12px">Nenhuma forma cadastrada.</td></tr>')+'</tbody></table></div>'+
     '<div style="display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:8px"><div style="font-size:13px;font-weight:700">Tipos de embalagem</div>'+(adm?'<button class="btn-primary" onclick="_ffTipoAbrir()">+ Cadastrar tipo</button>':'')+'</div>'+
     '<div class="table-scroll"><table style="width:100%;border-collapse:collapse;font-size:13px"><thead><tr style="background:var(--bg-secondary)"><th style="'+th+'">Tipo de embalagem</th><th style="'+th+';text-align:right">Embalagens com este tipo</th><th style="'+th+';text-align:right">Formas que aceitam</th><th style="'+th+';text-align:center">Ações</th></tr></thead><tbody>'+
       (linhasT||'<tr><td colspan="4" style="padding:18px;text-align:center;color:var(--text-tertiary);font-size:12px">Nenhum tipo cadastrado.</td></tr>')+'</tbody></table></div>';
@@ -13883,6 +13976,13 @@ async function _ffFormaAbrir(id){
       '<div class="form-group"><label>Custo fixo (R$)</label><input type="number" min="0" step="0.01" id="ff-f-fixo" value="'+(f?f.custoFixo:0)+'" style="text-align:right"></div>'+
       '<div class="form-group"><label>Markup do custo fixo (%)</label><input type="number" min="0" step="0.01" id="ff-f-mkfixo" value="'+(f?f.markupFixo:0)+'" style="text-align:right"></div>'+
     '</div>'+
+    // v284 — validade padrão da forma: prazo (inteiro maior que zero) + unidade (dias ou meses); vazio é permitido = não definida
+    '<div style="font-size:12px;font-weight:600;margin-bottom:6px">Validade padrão'+dica('(prazo de validade dos produtos desta forma, contado da fabricação; sai na ficha de rótulo do designer — vazio = não definida)')+'</div>'+
+    '<div class="form-row" style="margin-bottom:12px">'+
+      '<div class="form-group"><label>Prazo</label><input type="number" min="1" step="1" id="ff-f-val" value="'+((f && _ffValidadeNum(f.validade)!==null)?_ffValidadeNum(f.validade):'')+'" placeholder="não definida" style="text-align:right"></div>'+
+      '<div class="form-group"><label>Unidade</label><select id="ff-f-valun" style="font-size:13px"><option value="dias"'+(_ffValidadeUn(f&&f.validadeUn)==='dias'?' selected':'')+'>dias</option><option value="meses"'+(_ffValidadeUn(f&&f.validadeUn)==='meses'?' selected':'')+'>meses</option></select></div>'+
+      '<div class="form-group"></div>'+
+    '</div>'+
     '<div style="font-size:12px;font-weight:600;margin-bottom:6px">Tipos de embalagem aceitos</div>'+
     '<div style="display:grid;grid-template-columns:1fr 1fr;gap:6px 14px;max-height:34vh;overflow-y:auto;padding:2px 0 8px">'+
       (_ffTipos().map(function(t){ return '<label style="display:flex;align-items:center;gap:7px;font-size:13px;cursor:pointer"><input type="checkbox" class="ff-f-tp" value="'+escapeHtml(t.id)+'"'+((f&&(f.tipos||[]).indexOf(t.id)>=0)?' checked':'')+' style="width:15px;height:15px"> '+escapeHtml(t.nome)+'</label>'; }).join('')||'<span style="font-size:12px;color:var(--text-tertiary)">Cadastre os tipos de embalagem primeiro.</span>')+
@@ -13910,6 +14010,12 @@ async function _ffFormaSalvar(){
   var perdas=_ffLerNum('ff-f-perdas'), fixo=_ffLerNum('ff-f-fixo'), mk=_ffLerNum('ff-f-mkfixo');
   if(perdas===null || fixo===null || mk===null){ alert('Informe as perdas (%), o custo fixo (R$) e o markup do custo fixo (%) — números iguais ou maiores que zero.\n\nNada foi gravado.'); return; }
   if(perdas!==undefined && perdas>=100){ alert('A % de perdas tem de ser menor que 100.\n\nNada foi gravado.'); return; }
+  // v284 — validade padrão: vazio = não definida; inteiro maior que zero = grava; qualquer outro valor avisa e NÃO grava.
+  // Campo fora da tela = mantém o que está gravado. (Texto ilegível num campo numérico chega vazio: o navegador sinaliza em validity.badInput.)
+  var _valE=document.getElementById('ff-f-val'), _valUnE=document.getElementById('ff-f-valun');
+  var _valL=_valE?_ffValidadeLer(_valE.value):null;
+  if(_valE && ((_valE.validity && _valE.validity.badInput) || !_valL.ok)){ alert('A validade padrão tem de ser um número inteiro maior que zero (ou ficar vazia, quando não estiver definida).\n\nNada foi gravado.'); return; }
+  var _valUnS=_ffValidadeUn(_valUnE?_valUnE.value:'');
   var alvo=_ffFormaEditId?novo.formas.find(function(x){ return x.id===_ffFormaEditId; }):null;
   if(_ffFormaEditId && !alvo){ alert('Esta forma não existe mais.'); return; }
   if(alvo && ckA && !ckA.disabled && (!!ckA.checked)!==(!!alvo.anest)){
@@ -13922,10 +14028,12 @@ async function _ffFormaSalvar(){
     if(ck && !ck.disabled) alvo.caps=!!ck.checked; // travado (em uso ou forma Cápsulas) = mantém o que está gravado
     if(ckA && !ckA.disabled) alvo.anest=!!ckA.checked; // travado (forma Anestésico) = mantém
     if(perdas!==undefined) alvo.perdas=perdas; if(fixo!==undefined) alvo.custoFixo=fixo; if(mk!==undefined) alvo.markupFixo=mk;
+    if(_valL){ alvo.validade=_valL.valor; alvo.validadeUn=_valUnS; } // v284 — validade padrão (null = não definida)
   } else {
     novo.formas.push({ id:_ffNovoId('ff', novo.formas), nome:nome, caps:!!(ck&&ck.checked), tipos:tipos, anest:!!(ckA&&ckA.checked),
       veiculo:(_veicS==='base' || _veicS==='excipiente')?_veicS:_ffVeicPadrao('', !!(ck&&ck.checked)), // v277
-      perdas:(perdas===undefined?FF_PERDAS_PADRAO:perdas), custoFixo:(fixo===undefined?0:fixo), markupFixo:(mk===undefined?0:mk) });
+      perdas:(perdas===undefined?FF_PERDAS_PADRAO:perdas), custoFixo:(fixo===undefined?0:fixo), markupFixo:(mk===undefined?0:mk),
+      validade:(_valL?_valL.valor:null), validadeUn:_valUnS }); // v284 — validade padrão
   }
   var b=document.getElementById('ff-f-salvar'); if(b) b.disabled=true;
   var ok=await _ffGravar(novo);
@@ -15373,6 +15481,7 @@ function openCnModal(id){
   _cnInvId=f?(f.involucroId||null):null; _cnInvAuto=false; _cnInvUlt=null; _cnInvLembra(); // v277
   document.getElementById('cn-inv-busca').value=(f&&f.involucroNome)||'';
   document.getElementById('cn-capstam').value=(f&&f.capsTam)||'';
+  { var _cdI=document.getElementById('cn-capsdose'); if(_cdI) _cdI.value=_cnCapsDoseNum(f&&f.capsPorDose); } // v284 — cápsulas por dose (sem gravação = 1)
   document.getElementById('cn-qspv').value=(f&&f.qspValor!=null)?f.qspValor:'';
   document.getElementById('cn-qspu').value=(f&&f.qspUn)||'g';
   document.getElementById('cn-modouso').value=f?(f.modoUso||''):''; // v259 — rótulo saiu do produto (vive na embalagem)
@@ -15381,11 +15490,127 @@ function openCnModal(id){
   _cnCatUsoConta(); // v274 — contador das categorias e aviso do catálogo (depois de TODOS os campos preenchidos)
   _cnCatAbertura=_cnCatLerModal(); // v274 — fotografia da abertura: na edição só se grava o campo que mudou
   document.getElementById('cn-ins-busca').value='';
+  _cnMpInit(f); // v284 — modo de preparo: parte do que está gravado no produto
   _cnFormaChange(); _cnRenderComp();
   document.getElementById('cn-modal').classList.add('open');
   if(!_cnEdRepintando) _cnEdAbrir(id||null); // v278 — trava de edição: confere se outro usuário está editando e relê o produto do servidor
 }
-function closeCnModal(){ try{ _cnEdFechar(); }catch(_e){} document.getElementById('cn-modal').classList.remove('open'); _cnEditId=null; _cnComp=[]; _cnInvId=null; try{ _cnCatUsoFechar(); }catch(_e){} } // v275 — leva junto o modal de escolha das categorias
+function closeCnModal(){ try{ _cnEdFechar(); }catch(_e){} document.getElementById('cn-modal').classList.remove('open'); _cnEditId=null; _cnComp=[]; _cnInvId=null; try{ _cnCatUsoFechar(); }catch(_e){} try{ _cnMpFechar(true); }catch(_e){} } // v275 — leva junto o modal de escolha das categorias · v284 — e o do modo de preparo
+
+// ═══════════ v284 — MODO DE PREPARO DO PRODUTO + PRÉ-DISPERSÃO DOS ATIVOS (pedido do dono 02/12/2026) ═══════════
+// • ATIVO (ficha do insumo): caixa "Pré-dispersão" + texto do procedimento (preDispersao / preDispersaoModo).
+// • PRODUTO (fórmula): texto "modo de preparo" (modoPreparo, com carimbo modoPreparoEm/Por), aberto pelo botão
+//   "Modo de preparo" do rodapé do modal da fórmula, em modal próprio com Editar e Salvar.
+// • No modal do modo de preparo aparecem, SÓ PARA LEITURA, as pré-dispersões dos ativos da composição aberta
+//   (inclusive ativo recém-acrescentado e ainda não salvo): o procedimento se edita somente na ficha do ativo.
+// • As duas informações irão para o PDF de produção (conteúdo desse PDF ainda a definir).
+// GRAVAÇÃO: produto que já existe — o Salvar deste modal grava NA HORA só o campo do modo de preparo, passando
+// pela mesma conferência do "Salvar fórmula" (trava de edição desta aba + servidor igual ao que foi aberto); se a
+// conferência não passar, nada é gravado. Os demais campos do modal da fórmula continuam como estavam na tela e a
+// "base" da edição passa a ser a versão já com o novo modo de preparo. Produto NOVO (ainda sem gravação): o texto
+// fica guardado e vai junto no "Salvar fórmula". Produto aberto só para consulta: somente leitura.
+var _cnMp={ texto:'', pendente:false, editando:false, rascunho:'', salvando:false };
+function _cnMpInit(f){ _cnMp.texto=String((f&&f.modoPreparo)||''); _cnMp.pendente=false; _cnMp.editando=false; _cnMp.rascunho=''; _cnMp.salvando=false; }
+function _cnMpAberto(){ var ov=document.getElementById('cn-mp-overlay'); return !!(ov && ov.classList.contains('open')); }
+function _cnMpPodeEditar(){ return !!(_canEditInsumos() && _cnEd.modo==='edicao'); }
+// ativos da composição ABERTA no modal da fórmula que pedem pré-dispersão (cada ativo uma vez, na ordem da fórmula)
+function _cnMpPreDisp(){
+  var visto={}, out=[];
+  (_cnComp||[]).forEach(function(c){
+    if(!c || !c.insumoId || visto[c.insumoId]) return;
+    var x=_insPorId(c.insumoId);
+    if(x && x.preDispersao){ visto[c.insumoId]=1; out.push({ id:x.id, codigo:String(x.codigo||c.codigo||''), nome:String(x.nome||c.nome||''), modo:String(x.preDispersaoModo||'').trim() }); }
+  });
+  return out;
+}
+function _cnMpAbrir(){
+  var ov=document.getElementById('cn-mp-overlay');
+  if(!ov){ ov=document.createElement('div'); ov.id='cn-mp-overlay'; ov.className='overlay'; ov.setAttribute('data-dyn','1'); ov.style.zIndex='4200'; document.body.appendChild(ov); } // acima do modal da fórmula, abaixo da ficha do ativo (4300)
+  _cnMp.editando=false; _cnMp.rascunho='';
+  _cnMpRender();
+  ov.classList.add('open');
+}
+function _cnMpRefresh(){ if(_cnMpAberto()) _cnMpRender(); }
+function _cnMpRender(){
+  var ov=document.getElementById('cn-mp-overlay'); if(!ov) return;
+  var taAt=document.getElementById('cn-mp-texto'); if(_cnMp.editando && taAt) _cnMp.rascunho=taAt.value; // o que estava sendo digitado sobrevive ao redesenho
+  var f=_cnEditId?(catalogoNovo||[]).find(function(x){ return x.id===_cnEditId; }):null;
+  var nomeProd=String((document.getElementById('cn-nome')||{}).value||'').trim()||(f&&f.nome)||'produto novo';
+  var pode=_cnMpPodeEditar(), pd=_cnMpPreDisp(), podeFicha=_canEditInsumos();
+  var caixa='border:.5px solid var(--border);border-radius:8px;padding:10px 12px;margin-bottom:8px;background:var(--bg-secondary)';
+  var tit='font-size:11.5px;font-weight:700;letter-spacing:.5px;color:var(--text-secondary);text-transform:uppercase;margin:14px 0 8px';
+  var pdHtml=pd.length?pd.map(function(a){
+    return '<div style="'+caixa+'"><div style="display:flex;gap:8px;align-items:baseline;flex-wrap:wrap;margin-bottom:4px"><span style="font-family:monospace;font-size:10.5px;color:var(--text-tertiary)">'+escapeHtml(a.codigo)+'</span><b style="font-size:13px">'+escapeHtml(a.nome)+'</b>'+
+      (podeFicha?'<a href="javascript:void(0)" onclick="openInsumoModal(\'insumo\',\''+escapeHtml(_escJs(a.id))+'\')" style="font-size:11px;margin-left:auto;text-decoration:underline" title="A pré-dispersão é editada somente na ficha do ativo">abrir a ficha do ativo</a>':'')+'</div>'+
+      (a.modo?'<div style="font-size:12.5px;line-height:1.5;white-space:pre-wrap;word-break:break-word">'+escapeHtml(a.modo)+'</div>':'<div style="font-size:12px;color:var(--st-mid-tx)">Este ativo está marcado com pré-dispersão, mas o procedimento ainda não foi descrito na ficha dele.</div>')+'</div>';
+  }).join(''):'<div style="font-size:12px;color:var(--text-tertiary);padding:2px 0 6px">Nenhum ativo desta fórmula está marcado com pré-dispersão.</div>';
+  var carimbo=(f && f.modoPreparoEm && !_cnMp.pendente)?('<div style="font-size:11px;color:var(--text-tertiary);margin-top:6px">Última alteração: '+escapeHtml(f.modoPreparoPor||'—')+', '+(function(){ try{ return new Date(f.modoPreparoEm).toLocaleString('pt-BR'); }catch(_e){ return ''; } })()+'</div>'):'';
+  var corpo;
+  if(_cnMp.editando){
+    corpo='<textarea id="cn-mp-texto" rows="12" style="width:100%;font-size:13px;line-height:1.5" placeholder="Descreva o preparo do produto: ordem de adição, fases, temperatura, tempo de agitação, ajuste de pH, envase, cuidados...">'+escapeHtml(_cnMp.rascunho)+'</textarea>';
+  } else {
+    corpo=(_cnMp.texto?'<div style="'+caixa+';background:var(--bg-primary);font-size:13px;line-height:1.55;white-space:pre-wrap;word-break:break-word;min-height:60px">'+escapeHtml(_cnMp.texto)+'</div>':'<div style="'+caixa+';background:var(--bg-primary);font-size:12.5px;color:var(--text-tertiary);min-height:60px">Modo de preparo ainda não informado.</div>')+
+      (_cnMp.pendente?'<div style="font-size:11.5px;color:var(--st-mid-tx);margin-top:6px">Produto novo: este modo de preparo será gravado junto com o produto, no botão "Salvar fórmula".</div>':'')+carimbo;
+  }
+  var aviso=pode?'':'<div style="font-size:12px;background:var(--st-mid-bg);color:var(--st-mid-tx);border-radius:8px;padding:8px 11px;margin-bottom:10px">Somente leitura — o produto está aberto para consulta'+((_cnEd.modo==='consulta'&&_cnEd.por)?(' ('+escapeHtml(_cnEd.por)+' está editando)'):'')+'.</div>';
+  var rodape;
+  if(_cnMp.editando) rodape='<button onclick="_cnMpCancelarEdicao()">Cancelar edição</button><button class="btn-primary" id="cn-mp-salvar" onclick="_cnMpSalvar()">Salvar</button>';
+  else rodape='<button onclick="_cnMpFechar()">Fechar</button>'+(pode?'<button class="btn-primary" onclick="_cnMpEditar()">Editar</button>':'');
+  ov.innerHTML='<div class="modal" style="width:820px;max-width:96vw;max-height:90vh;overflow-y:auto">'+
+    '<h2 style="margin-bottom:4px">Modo de preparo</h2>'+
+    '<div style="font-size:12.5px;color:var(--text-secondary);margin-bottom:10px">'+escapeHtml(nomeProd)+(f&&f.codigo?' <span style="font-family:monospace;font-size:11px;color:var(--text-tertiary)">'+escapeHtml(f.codigo)+'</span>':'')+'</div>'+
+    aviso+
+    '<div style="'+tit+'">Pré-dispersão dos ativos <span style="font-weight:400;text-transform:none;letter-spacing:0;color:var(--text-tertiary);font-size:11px">(vem da ficha de cada ativo; não é editável aqui)</span></div>'+pdHtml+
+    '<div style="'+tit+'">Modo de preparo do produto</div>'+corpo+
+    '<div class="modal-footer">'+rodape+'</div></div>';
+  if(_cnMp.editando){ var ta=document.getElementById('cn-mp-texto'); if(ta){ try{ ta.focus(); }catch(_e){} } }
+}
+function _cnMpEditar(){
+  if(!_cnMpPodeEditar()){ alert('O produto está aberto somente para consulta — o modo de preparo não pode ser alterado agora.'); return; }
+  _cnMp.editando=true; _cnMp.rascunho=_cnMp.texto; _cnEd.ativ=Date.now(); _cnMpRender();
+}
+function _cnMpTextoDigitado(){ var ta=document.getElementById('cn-mp-texto'); return String(ta?ta.value:_cnMp.rascunho).replace(/\r\n/g,'\n').trim(); }
+function _cnMpCancelarEdicao(){
+  if(_cnMp.salvando) return;
+  if(_cnMpTextoDigitado()!==String(_cnMp.texto||'').trim() && !confirm('Descartar o que foi digitado no modo de preparo?')) return;
+  _cnMp.editando=false; _cnMp.rascunho=''; _cnMpRender();
+}
+// forcar=true: fechamento junto com o modal da fórmula (sem pergunta)
+function _cnMpFechar(forcar){
+  var ov=document.getElementById('cn-mp-overlay');
+  if(!forcar && _cnMp.editando && _cnMpAberto() && _cnMpTextoDigitado()!==String(_cnMp.texto||'').trim() && !confirm('O modo de preparo foi alterado e ainda não foi salvo.\n\nFechar sem salvar?')) return;
+  _cnMp.editando=false; _cnMp.rascunho='';
+  if(ov) ov.classList.remove('open');
+}
+function _cnMpSalvar(){
+  if(_cnMp.salvando) return;
+  if(!_cnMpPodeEditar()){ alert('O produto está aberto somente para consulta.\n\nNada foi gravado.'); return; }
+  var txt=_cnMpTextoDigitado(), id=_cnEditId;
+  // produto NOVO: ainda não existe para gravar — o texto vai junto no "Salvar fórmula"
+  if(!id){ _cnMp.texto=txt; _cnMp.pendente=true; _cnMp.editando=false; _cnMp.rascunho=''; _cnMpRender(); return; }
+  var f=(catalogoNovo||[]).find(function(x){ return x.id===id; });
+  if(!f){ alert('Produto não encontrado.\n\nNada foi gravado.'); return; }
+  if(String(f.modoPreparo||'')===txt){ _cnMp.texto=txt; _cnMp.editando=false; _cnMp.rascunho=''; _cnMpRender(); return; } // nada mudou
+  _cnMp.salvando=true; _cnEd.ativ=Date.now();
+  var seq=_cnEd.seq, bS=document.getElementById('cn-mp-salvar'); if(bS){ bS.disabled=true; bS.textContent='Conferindo…'; }
+  var solta=function(){ _cnMp.salvando=false; var b=document.getElementById('cn-mp-salvar'); if(b){ b.disabled=false; b.textContent='Salvar'; } };
+  _cnEdConfere(id, _cnEd.base).then(function(c){
+    solta();
+    if(seq!==_cnEd.seq || !_cnEdAberto(id)) return; // o modal da fórmula foi fechado ou trocado no meio: nada é gravado
+    if(!c || !c.ok){
+      if(c && c.motivo==='perdeu'){ _cnEd.modo='consulta'; _cnEd.perdeu=true; _cnEd.por=(c.t&&c.t.por_nome)||''; _cnEd.desde=(c.t&&c.t.desde)||null; _cnEd.mesmo=!!(c.t&&c.t.mesmo_usuario); try{ _cnEdPinta(); }catch(_e){} }
+      alert((c&&c.msg)||'Não foi possível conferir este produto com o servidor.\n\nNada foi gravado.');
+      _cnMpRender(); return;
+    }
+    var f2=(catalogoNovo||[]).find(function(x){ return x.id===id; });
+    if(!f2){ alert('Produto não encontrado.\n\nNada foi gravado.'); return; }
+    f2.modoPreparo=txt; f2.modoPreparoEm=Date.now(); f2.modoPreparoPor=(currentUser&&currentUser.name)||'';
+    _cnMp.texto=txt; _cnMp.pendente=false; _cnMp.editando=false; _cnMp.rascunho='';
+    _cnEdMarcaBase(id); // a edição aberta passa a partir da versão já com o novo modo de preparo (o "Salvar fórmula" confere contra ela)
+    saveData();
+    _cnMpRender();
+  }).catch(function(){ solta(); alert('Não foi possível conferir este produto com o servidor.\n\nNada foi gravado. O texto continua na tela — tente salvar de novo.'); });
+}
 // v258 — rastreio do "Aderir" (fonte do preço: 'sugerido' quando veio do botão, 'manual' quando digitado)
 var _cnPvAderiu=false, _cnPvSugVal=null;
 function _cnPvDigitou(){ _cnPvAderiu=false; }
@@ -15531,14 +15756,14 @@ function _cnRenderComp(){
     var fundo=ehEx?'background:var(--bg-info);font-weight:700;':(grupo==='ess'?'background:var(--bg-success);':'');
     return '<tr style="border-bottom:.5px solid var(--border);'+fundo+'">'+
       // v260 — clicar no insumo abre a FICHA DE CADASTRO (a mesma da aba Insumos) por cima do modal da fórmula
-      '<td style="padding:4px 6px"><span onclick="openInsumoModal(\'insumo\',\''+c.insumoId+'\')" title="Abrir o cadastro deste insumo (custos, markup, densidade...)" style="cursor:pointer" onmouseover="this.style.textDecoration=\'underline\'" onmouseout="this.style.textDecoration=\'none\'"><span style="font-family:monospace;font-size:10px;color:var(--text-tertiary)">'+escapeHtml(c.codigo||'')+'</span> '+escapeHtml(c.nome||'')+'</span>'+marca+'</td>'+
+      '<td style="padding:4px 6px;white-space:normal;word-break:break-word"><span onclick="openInsumoModal(\'insumo\',\''+c.insumoId+'\')" title="Abrir o cadastro deste insumo (custos, markup, densidade...)" style="cursor:pointer" onmouseover="this.style.textDecoration=\'underline\'" onmouseout="this.style.textDecoration=\'none\'"><span style="font-family:monospace;font-size:10px;color:var(--text-tertiary)">'+escapeHtml(c.codigo||'')+'</span> '+escapeHtml(c.nome||'')+'</span>'+marca+'</td>'+
       '<td style="padding:4px 6px"><select onchange="_cnSetComp('+i+',\'papel\',this.value)" style="font-size:11px;padding:2px 4px"><option value="ativo"'+(ehEx?'':' selected')+'>Ativo</option><option value="excipiente"'+(ehEx?' selected':'')+((!ehEx && x && !temFn && !_cnCompLegado(c))?' disabled title="Este ativo não tem a função '+lblV+' atribuída"':'')+'>Veículo ('+lblV.toLowerCase()+')</option></select></td>'+
       '<td style="padding:4px 6px;text-align:right">'+(ehEx?'<span style="color:var(--text-tertiary);font-size:11px;font-weight:400">completa</span>':'<input type="number" min="0" step="any" value="'+(c.dose!=null?c.dose:'')+'" oninput="_cnSetComp('+i+',\'dose\',this.value)" style="width:80px;text-align:right;font-size:12px">')+'</td>'+
       '<td style="padding:4px 6px">'+(ehEx?'—':'<select onchange="_cnSetComp('+i+',\'unidade\',this.value)" style="font-size:11px;padding:2px 4px">'+uns.map(function(u){ return '<option value="'+u+'"'+(u===c.unidade?' selected':'')+'>'+u+'</option>'; }).join('')+'</select>')+'</td>'+
       '<td style="padding:4px 6px;text-align:center"><input type="checkbox" '+(c.invisivel?'checked':'')+' onchange="_cnSetComp('+i+',\'invisivel\',this.checked)" title="Marcado = não aparece na composição do PDF do orçamento (custo/preço não mudam)" style="width:14px;height:14px"></td>'+ /* v188 — invisível no PDF (pedido do dono) */
       '<td style="padding:4px 6px;text-align:right"><button onclick="_cnRemComp('+i+')" style="background:none;border:none;color:var(--st-bad-tx);cursor:pointer;font-size:14px">✕</button></td></tr>';
   };
-  var fixa=function(txt, est){ return '<tr class="cn-comp-fixa" style="border-bottom:.5px solid var(--border);'+est+'"><td colspan="6" style="padding:6px 8px;font-size:12px">'+txt+'</td></tr>'; };
+  var fixa=function(txt, est){ return '<tr class="cn-comp-fixa" style="border-bottom:.5px solid var(--border);'+est+'"><td colspan="6" style="padding:6px 8px;font-size:12px;white-space:normal;line-height:1.45">'+txt+'</td></tr>'; }; // v284 — texto longo quebra linha (era o que criava a barra horizontal)
   var h=gA.map(function(i){ return linha(i,'ativo'); }).join('')+gE.map(function(i){ return linha(i,'ess'); }).join('');
   if(_cnComp.length){
     // produto de veículo BASE (líquidos e semissólidos): o lugar da essência aparece sempre
@@ -15592,6 +15817,14 @@ function saveCnFormula(){
   if(!_ffCarregado){ try{ _ffCarregar(); }catch(_e){} alert('A configuração das formas farmacêuticas ainda está sendo carregada — é ela que diz qual veículo a forma pede.\n\nAguarde um instante e salve de novo. Nada foi gravado.'); return; }
   var _fmS=document.getElementById('cn-forma').value, _veS=comp.find(function(c){ return c.papel==='excipiente'; });
   if(_veS){ var _xS=_insPorId(_veS.insumoId); if(_xS && !_insTemFuncao(_xS, _cnVeicFn(_fmS)) && !_cnCompLegado(_veS)){ alert(_cnVeicMsgSemFuncao(_xS, _cnVeicFn(_fmS))+'\n\nNada foi gravado.'); return; } }
+  // v284 — CÁPSULAS POR DOSE: só é lido e gravado quando a forma é em cápsulas (em outra forma o valor gravado no produto
+  // não é tocado). Vazio = 1 (padrão); zero, negativo, quebrado ou texto ilegível avisa e não grava.
+  var _cdS=null;
+  if(_cnEhCaps(_fmS)){
+    var _cdE=document.getElementById('cn-capsdose'), _cdL=_cnCapsDoseLer(_cdE?_cdE.value:'');
+    if((_cdE && _cdE.validity && _cdE.validity.badInput) || !_cdL.ok){ alert('Informe as cápsulas por dose: número inteiro igual ou maior que 1.\n\nNada foi gravado.'); return; }
+    _cdS=_cdL.valor;
+  }
   // v277 — produto em cápsulas: sem invólucro escolhido, entra o padrão do tamanho de preferência; sem padrão cadastrado, avisa
   // invólucro preenchido pelo tamanho NÃO é gravado: o produto fica "seguindo o padrão do tamanho" (se o padrão mudar,
   // ele acompanha — e abrir e salvar a fórmula não muda nada no invólucro). Só a escolha feita à mão é gravada.
@@ -15616,6 +15849,7 @@ function saveCnFormula(){
     // v259 — custoRotulo/markupRotulo saíram do produto: o rótulo vive na embalagem
     modoUso:document.getElementById('cn-modouso').value.trim(), obs:document.getElementById('cn-obs').value.trim(),
     ativo:document.getElementById('cn-ativo').checked };
+  if(_cdS!==null) dados.capsPorDose=_cdS; // v284 — só produto em cápsulas; em outra forma a chave não entra em "dados" e o Object.assign preserva o que está gravado
   // v258 — PREÇO DE VENDA FIXO + margem extra: SÓ o administrador grava; demais perfis preservam o
   // que está (os campos abrem desabilitados, e aqui a gravação também é barrada — defesa dupla).
   var fAtual=_cnEditId?(catalogoNovo||[]).find(function(x){ return x.id===_cnEditId; }):null;
@@ -15637,6 +15871,8 @@ function saveCnFormula(){
     var f=(catalogoNovo||[]).find(function(x){ return x.id===_cnEditId; });
     if(f) Object.assign(f, dados);
   } else {
+    // v284 — produto NOVO: o modo de preparo digitado no modal próprio (que não tinha onde gravar) entra junto
+    if(_cnMp.pendente && _cnMp.texto){ dados.modoPreparo=_cnMp.texto; dados.modoPreparoEm=Date.now(); dados.modoPreparoPor=(currentUser&&currentUser.name)||''; }
     catalogoNovo.push(Object.assign({ id:'cn'+Date.now(), criadoEm:Date.now(), criadoPor:(currentUser&&currentUser.name)||'' }, dados));
   }
   _cnVigiaInvalidar(); // v258 — composição/preço mudou → farol recalcula
@@ -37391,7 +37627,7 @@ async function _aprovarCaixaPar(pedidos){
   const _tot=pedidos.reduce((s,o)=>s+(parseFloat(o.valor)||0)+(parseFloat(o.freteCob)||0),0);
   if(!confirm('Aprovar no Caixa o pedido dividido '+_lbl+' ('+fmtMoney(_tot)+')?\n\nConfirma que a forma de pagamento e o plano de contas foram conferidos.\nAs contas a receber das duas partes entram no Financeiro.')) return;
   pedidos.forEach(o=>{
-    o.caixaFinalizado=true; o.caixaReprovado=false; o.caixaAprovadoEm=new Date().toISOString(); o.caixaAprovadoPor=currentUser?.name||'—'; if(o.d1Provisorio){ o.d1=today(); delete o.d1Provisorio; if(!o.urgente && o.tipo!=='venda_mae'){ try{ o.previsao=deadlineDate(o.d1, o.linha==='anestesico'?3:13); }catch(_e){} } } // v188 — pedido de ORÇAMENTO: D1 = data da aprovação no Caixa (regra do dono)
+    o.caixaFinalizado=true; o.caixaReprovado=false; o.caixaAprovadoEm=new Date().toISOString(); _pdCarimbaPrimeiraAprov(o); /* v284 — carimbo da PRIMEIRA aprovação (nunca apagado); par dividido: vai nas duas partes */ o.caixaAprovadoPor=currentUser?.name||'—'; if(o.d1Provisorio){ o.d1=today(); delete o.d1Provisorio; if(!o.urgente && o.tipo!=='venda_mae'){ try{ o.previsao=deadlineDate(o.d1, o.linha==='anestesico'?3:13); }catch(_e){} } } // v188 — pedido de ORÇAMENTO: D1 = data da aprovação no Caixa (regra do dono)
     if(!o.historico) o.historico=[];
     o.historico.push({ts:Date.now(),por:currentUser?.name||'—',acao:`✅ Caixa aprovado por ${currentUser?.name} (pedido dividido ${_lbl}).`});
     if(typeof sincronizarContasReceberDePedidos==='function') sincronizarContasReceberDePedidos(o.id);
@@ -37423,7 +37659,7 @@ async function aprovarCaixa(orderId){
     if(!confirm(`Aprovar Venda Filho ${_rotF}?\n\nVai ABATER ${fmtMoney(_val)} do crédito do cliente${_parF.length>1?' (lançamento ÚNICO do par)':''}.\nSaldo atual: ${fmtMoney(_saldo)} → ficará ${fmtMoney(_saldo-_val)}${(_saldo-_val<0)?' (NEGATIVO)':''}.\n(Não gera conta a receber.)`)) return;
     if(_parF.length>1) _registrarDebitoFilhoPar(_parF, _numBase); else _registrarDebitoFilho(o);
     _parF.forEach(x=>{
-      x.caixaFinalizado=true; x.caixaReprovado=false; x.caixaAprovadoEm=new Date().toISOString(); x.caixaAprovadoPor=currentUser?.name||'—'; if(x.d1Provisorio){ x.d1=today(); delete x.d1Provisorio; if(!x.urgente && x.tipo!=='venda_mae'){ try{ x.previsao=deadlineDate(x.d1, x.linha==='anestesico'?3:13); }catch(_e){} } } // v188 — D1 = aprovação no Caixa
+      x.caixaFinalizado=true; x.caixaReprovado=false; x.caixaAprovadoEm=new Date().toISOString(); _pdCarimbaPrimeiraAprov(x); /* v284 — carimbo da PRIMEIRA aprovação (nunca apagado) */ x.caixaAprovadoPor=currentUser?.name||'—'; if(x.d1Provisorio){ x.d1=today(); delete x.d1Provisorio; if(!x.urgente && x.tipo!=='venda_mae'){ try{ x.previsao=deadlineDate(x.d1, x.linha==='anestesico'?3:13); }catch(_e){} } } // v188 — D1 = aprovação no Caixa
       if(!x.historico) x.historico=[];
       x.historico.push({ts:Date.now(),por:currentUser?.name||'—',acao:`✅ Venda Filho aprovada${_parF.length>1?' (par dividido, abate único)':''} — abatido ${fmtMoney(_val)} do crédito.`});
     });
@@ -37441,7 +37677,7 @@ async function aprovarCaixa(orderId){
     const _rotS=_parS.length>1 ? _parS.map(x=>x.num).join(' + ')+' — par dividido, aprova junto' : o.num;
     if(!confirm(`Aprovar no Caixa o pedido ${_rotS} (${TIPOS_PEDIDO[o.tipo]?.label||o.tipo})?\n\nEste tipo NÃO gera financeiro (sem conta a receber).`)) return;
     _parS.forEach(x=>{
-      x.caixaFinalizado=true; x.caixaReprovado=false; x.caixaAprovadoEm=new Date().toISOString(); x.caixaAprovadoPor=currentUser?.name||'—'; if(x.d1Provisorio){ x.d1=today(); delete x.d1Provisorio; if(!x.urgente && x.tipo!=='venda_mae'){ try{ x.previsao=deadlineDate(x.d1, x.linha==='anestesico'?3:13); }catch(_e){} } } // v188 — D1 = aprovação no Caixa
+      x.caixaFinalizado=true; x.caixaReprovado=false; x.caixaAprovadoEm=new Date().toISOString(); _pdCarimbaPrimeiraAprov(x); /* v284 — carimbo da PRIMEIRA aprovação (nunca apagado) */ x.caixaAprovadoPor=currentUser?.name||'—'; if(x.d1Provisorio){ x.d1=today(); delete x.d1Provisorio; if(!x.urgente && x.tipo!=='venda_mae'){ try{ x.previsao=deadlineDate(x.d1, x.linha==='anestesico'?3:13); }catch(_e){} } } // v188 — D1 = aprovação no Caixa
       if(!x.historico) x.historico=[];
       x.historico.push({ts:Date.now(),por:currentUser?.name||'—',acao:`✅ Caixa aprovado (${TIPOS_PEDIDO[o.tipo]?.label||o.tipo}, sem financeiro${_parS.length>1?', par dividido':''}) por ${currentUser?.name}.`});
       if(typeof sincronizarContasReceberDePedidos==='function') sincronizarContasReceberDePedidos(x.id); // garante que não fica conta a receber órfã
@@ -37468,7 +37704,12 @@ async function aprovarCaixa(orderId){
   o.caixaFinalizado   = true;
   o.caixaReprovado    = false;
   o.caixaAprovadoEm   = new Date().toISOString();
+  _pdCarimbaPrimeiraAprov(o); // v284 — carimbo da PRIMEIRA aprovação no Caixa (base da fabricação na ficha de rótulo); o estorno não mexe nele
   o.caixaAprovadoPor  = currentUser?.name||'—';
+  // v284 — pedido de ORÇAMENTO: D1 = data da aprovação no Caixa (regra do dono, v188). A regra já existia nos ramos de
+  // par dividido, venda filho e tipos sem financeiro, mas FALTAVA nesta aprovação comum: a venda comum nascida de
+  // orçamento ficava com o D1 provisório (data da venda) e com a previsão contada dele. Mesma linha dos outros ramos.
+  if(o.d1Provisorio){ o.d1=today(); delete o.d1Provisorio; if(!o.urgente && o.tipo!=='venda_mae'){ try{ o.previsao=deadlineDate(o.d1, o.linha==='anestesico'?3:13); }catch(_e){} } }
 
   // Historico
   if(!o.historico) o.historico=[];
@@ -37503,7 +37744,7 @@ function reprovarCaixa(orderId){
 
   o.caixaFinalizado  = true;
   o.caixaReprovado   = true;
-  o.caixaAprovadoEm  = new Date().toISOString();
+  o.caixaAprovadoEm  = new Date().toISOString(); // v284 — REPROVAÇÃO: não grava caixaPrimeiraAprovEm (o carimbo é da primeira APROVAÇÃO; reprovar não é aprovar)
   o.caixaAprovadoPor = currentUser?.name||'—';
 
   // v89 — pedido reprovado: contas a receber voltam a 'pendente' (saem do Financeiro)
@@ -39146,6 +39387,7 @@ function salvarOrcamentoCrm(){
     criadoEm:    editId ? (orcamentosCrm.find(x=>x.id===editId)?.criadoEm||Date.now()) : Date.now(),
   };
 
+  try{ window._orcMes=_orcMesKey(orc); }catch(_e){} // v284 — a lista abre na aba do MÊS do orçamento salvo
   if(editId){
     const idx = orcamentosCrm.findIndex(x=>x.id===editId);
     if(idx>=0) orcamentosCrm[idx]=orc;
@@ -39199,6 +39441,36 @@ function _obNextNum(){
   (orcamentosCrm||[]).forEach(function(o){ var m=String(o.num||'').match(/(\d+)\s*$/); if(m){ var n=parseInt(m[1],10); if(n>mx) mx=n; } });
   return 'ORC-'+String(mx+1).padStart(4,'0');
 }
+// v284 — DÍGITO DA REQUISIÇÃO (decisão do dono 02/12/2026): cada produto do orçamento recebe um dígito (item.req, inteiro
+// a partir de 1) no momento em que entra no orçamento; o orçamento guarda o contador (reqSeq). O dígito NUNCA é
+// reaproveitado: produto excluído deixa buraco na sequência e editar um item preserva o dígito dele. Depois da venda, a
+// requisição do produto é "<nº do pedido>-<dígito>" (é o que sai na ficha de rótulo do designer).
+// Dígito válido = inteiro igual ou maior que 1; qualquer outra coisa conta como "sem dígito" (devolve 0).
+function _obReqNum(v){ var n=Number(v); return (v!==null && v!==undefined && v!=='' && isFinite(n) && n>=1 && Math.floor(n)===n)?n:0; }
+// v284 — acerta o contador (o maior entre o reqSeq gravado e o maior dígito existente) e dá dígito, na ordem da lista,
+// aos itens que ainda não têm (orçamento anterior à v284). Chamar de novo não muda nada. Salvaguarda: dígito repetido em
+// dois itens (não deveria existir) fica com o primeiro; o seguinte recebe um dígito novo — duas requisições iguais
+// levariam dois produtos ao mesmo rótulo.
+function _obReqGarantir(ob){
+  if(!ob) return ob;
+  var itens=Array.isArray(ob.itens)?ob.itens:[];
+  var seq=_obReqNum(ob.reqSeq), visto={};
+  itens.forEach(function(it){ var r=_obReqNum(it && it.req); if(r>seq) seq=r; });
+  itens.forEach(function(it){
+    if(!it) return;
+    var r=_obReqNum(it.req);
+    if(r && !visto[r]){ visto[r]=1; if(it.req!==r) it.req=r; return; }
+    seq+=1; it.req=seq; visto[seq]=1;
+  });
+  ob.reqSeq=seq;
+  return ob;
+}
+// v284 — próximo dígito do orçamento (avança o contador; o número devolvido nunca volta a ser usado neste orçamento)
+function _obReqNovo(ob){
+  _obReqGarantir(ob);
+  ob.reqSeq=_obReqNum(ob.reqSeq)+1;
+  return ob.reqSeq;
+}
 function _obFormulas(){ return (catalogoNovo||[]).filter(function(f){ return f && f.ativo!==false && (f.composicao||[]).length; }); }
 function _obFLabel(f){ return (f.codigo?f.codigo+' — ':'')+(f.nome||''); }
 function _obResolveF(txt){
@@ -39217,6 +39489,7 @@ function openOrcBuilder(id, viewOnly){
   if(id && (!ex || !ex.detalhado)){ alert('Este orçamento é do registro antigo — use o Editar padrão.'); return; }
   _ob=ex?JSON.parse(JSON.stringify(ex)):{ id:null, num:null, clienteId:null, clienteNome:'', tipo:'venda', itens:[], frete:0, descGeral:0, formaPag:'PIX', obs:'', status:'aberto',
     responsavel:((currentUser&&currentUser.name)||'') }; // v259 — VENDEDOR = quem lança o orçamento (regra do dono 04/11)
+  _obReqGarantir(_ob); // v284 — dígito da requisição: orçamento anterior à v284 recebe os dígitos na ordem dos itens (na cópia de trabalho; grava ao salvar)
   _obSelFid=null;
   _obView=!!viewOnly; // v191 — "Abrir" = ver tudo sem editar
   _obRender();
@@ -39557,7 +39830,8 @@ function _obRender(){
       '<td style="'+td+';text-align:right;white-space:nowrap;font-weight:600" id="ob-it-tot-'+i+'">'+fmtMoney(b*(1-_obItDesc(it)/100))+'</td>'+
       (V?'':'<td style="'+td+';text-align:right;white-space:nowrap">'+(_cat?'':'<button onclick="_obEditItem('+i+')" title="Editar este item (fórmula, QSP, embalagens, quantidade — recalcula o preço)" style="font-size:11.5px;padding:3px 10px">Editar</button> ')+'<button onclick="_obRemItem('+i+')" title="Tirar este produto do orçamento" style="font-size:11.5px;padding:3px 10px;color:var(--st-bad-tx);border-color:var(--st-bad-bd)">Excluir</button></td>')+'</tr>';
     var _l2='<tr style="'+_zb+'"><td colspan="'+(V?5:6)+'" style="padding:0 10px 9px;border-bottom:.5px solid var(--border);white-space:normal;word-break:break-word">'+
-      '<div style="font-size:10.5px;color:var(--text-secondary)">'+escapeHtml(it.detalhe||'')+'</div>'+
+      // v284 — dígito da requisição do produto, discreto (antes da venda não há número de pedido: só o dígito)
+      '<div style="font-size:10.5px;color:var(--text-secondary)">'+escapeHtml(it.detalhe||'')+(_obReqNum(it.req)?' <span style="color:var(--text-tertiary)" title="Dígito da requisição deste produto. Depois da venda, a requisição é o número do pedido seguido deste dígito.">· requisição -'+_obReqNum(it.req)+'</span>':'')+'</div>'+
       (compTxt?'<div style="font-size:10px;color:var(--text-tertiary)">'+compTxt+'</div>':'')+
       avHtml+'</td></tr>';
     return _l1+_l2;
@@ -39606,7 +39880,18 @@ function _obRender(){
     '<div id="ob-totais" style="font-size:14px;text-align:right;background:var(--bg-primary);border:.5px solid var(--border);border-left:3px solid var(--st-ok-bd);border-radius:10px;padding:12px 16px;margin-bottom:12px"></div>'+
     (_ob.pedidoNum?'<div style="font-size:12px;color:var(--st-ok-tx);font-weight:600;margin-bottom:8px">✅ Orçamento VENDIDO — virou o pedido '+escapeHtml(_ob.pedidoNum)+' (em Gestão a Vista; D1 será a data da aprovação no Caixa).</div>':'')+
     (V
-      ? '<div class="modal-footer"><button onclick="document.getElementById(\'ob-overlay\').classList.remove(\'open\')">Fechar</button>'+(_ob.pedidoNum?'':'<button onclick="_obView=false;_obRender()">✏ Editar</button>')+'</div>'
+      // v284 — PDFs no rodapé do orçamento ABERTO (pedido do dono 02/12/2026): o PDF do orçamento, que só
+      // existia na lista (antes de abrir), passa a estar também aqui, ao lado de dois PDFs novos — de
+      // produção e de designer — cujo conteúdo ainda será configurado. Só ícone no botão; o nome completo
+      // aparece ao passar o mouse (title) e fica disponível para leitor de tela (aria-label).
+      ? '<div class="modal-footer" style="align-items:center;flex-wrap:wrap">'+
+          (_ob.id?'<span style="display:flex;gap:8px;margin-right:auto">'+
+            '<button onclick="_obPdfById(\''+escapeHtml(_escJs(_ob.id))+'\')" title="Gerar PDF de orçamento" aria-label="Gerar PDF de orçamento" style="font-size:16px;padding:5px 12px">📄</button>'+
+            '<button onclick="_obPdfProducao(\''+escapeHtml(_escJs(_ob.id))+'\')" title="Gerar PDF de produção" aria-label="Gerar PDF de produção" style="font-size:16px;padding:5px 12px">🏭</button>'+
+            // v284 — o PDF de designer (ficha de rótulo) só aparece quando o pedido deste orçamento está APROVADO NO CAIXA
+            (_pdDisponivel(_ob).ok?'<button onclick="_obPdfDesigner(\''+escapeHtml(_escJs(_ob.id))+'\')" title="Gerar PDF de designer" aria-label="Gerar PDF de designer" style="font-size:16px;padding:5px 12px">🎨</button>':'')+
+          '</span>':'')+
+          '<button onclick="document.getElementById(\'ob-overlay\').classList.remove(\'open\')">Fechar</button>'+(_ob.pedidoNum?'':'<button onclick="_obView=false;_obRender()">✏ Editar</button>')+'</div>'
       : '<div class="modal-footer"><button onclick="document.getElementById(\'ob-overlay\').classList.remove(\'open\')">Cancelar</button><button onclick="_obSalvar(false)">💾 Salvar</button><button onclick="_obSalvar(true)">📄 Salvar e gerar PDF</button>'+(_ob.pedidoNum?'':'<button class="btn-primary" onclick="_obFechar()" title="Efetivar a venda: informa o nº do pedido no Opery e o pedido é lançado em Gestão a Vista (entra PENDENTE no Caixa; o D1 será a data da aprovação)">✅ Vendido — virar pedido</button>')+'</div>')+
   '</div>';
   ov.classList.add('open');
@@ -39729,7 +40014,9 @@ function _obPickFormula(txt, fid, pre){
     '</div>'+ /* v259 — o veículo/excipiente agora tem linha própria no editor (invisível/nome comercial por orçamento) */
     '<div class="form-row">'+
     (caps
-      ? '<div class="form-group"><label>Nº de cápsulas *</label><input type="number" min="1" step="1" id="ob-ncaps" value="60"></div><div class="form-group"><label>Tamanho da cápsula</label><select id="ob-capstam" style="font-size:13px" onchange="_obCompRender()">'+['00','0','1','2','3','4'].map(function(t){ return '<option'+(String(f.capsTam||'0')===t?' selected':'')+'>'+t+'</option>'; }).join('')+'</select></div>'
+      ? '<div class="form-group"><label>Nº de cápsulas *</label><input type="number" min="1" step="1" id="ob-ncaps" value="60"></div><div class="form-group"><label>Tamanho da cápsula</label><select id="ob-capstam" style="font-size:13px" onchange="_obCompRender()">'+['00','0','1','2','3','4'].map(function(t){ return '<option'+(String(f.capsTam||'0')===t?' selected':'')+'>'+t+'</option>'; }).join('')+'</select></div>'+
+        // v284 — cápsulas por dose: nasce com o valor do cadastro do produto (na edição, com o do item — logo abaixo); vai em opts.capsPorDose
+        '<div class="form-group"><label>Cápsulas por dose <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(quantas cápsulas formam uma dose)</span></label><input type="number" min="1" step="1" id="ob-capsdose" value="'+_cnCapsDoseNum(f.capsPorDose)+'"></div>'
       : '<div class="form-group"><label>Quantidade base (QSP) * <span style="font-weight:400;color:var(--text-tertiary);font-size:11px">(volumetria)</span></label><input type="number" min="0" step="any" id="ob-qspv" value="'+(f.qspValor!=null&&f.qspValor!==''?f.qspValor:120)+'"></div><div class="form-group"><label>Unidade</label><select id="ob-qspu" style="font-size:13px"><option'+((f.qspUn||'g')==='g'?' selected':'')+'>g</option><option'+((f.qspUn||'g')==='mL'?' selected':'')+'>mL</option></select></div>')+
     '</div>'+
     '<div class="form-row">'+
@@ -39747,6 +40034,7 @@ function _obPickFormula(txt, fid, pre){
     if(caps){
       var eN=document.getElementById('ob-ncaps'); if(eN && pre.opts && pre.opts.nCaps) eN.value=pre.opts.nCaps;
       var eT=document.getElementById('ob-capstam'); if(eT && pre.opts && pre.opts.capsTam) eT.value=pre.opts.capsTam;
+      var eD=document.getElementById('ob-capsdose'); if(eD && pre.opts && pre.opts.capsPorDose) eD.value=_cnCapsDoseNum(pre.opts.capsPorDose); // v284 — edição: o valor do item prevalece sobre o do cadastro
     } else {
       var eV=document.getElementById('ob-qspv'); if(eV && pre.opts && pre.opts.qspValor!=null) eV.value=pre.opts.qspValor;
       var eU=document.getElementById('ob-qspu'); if(eU && pre.opts && pre.opts.qspUn) eU.value=pre.opts.qspUn;
@@ -40104,6 +40392,11 @@ function _obAddItem(outro){
     var tam=(document.getElementById('ob-capstam')||{}).value||f.capsTam||'0';
     opts={nCaps:n, capsTam:tam, involucroId:f.involucroId||null};
     detalhe=n+' cápsulas · tam. '+tam;
+    // v284 — CÁPSULAS POR DOSE do item (informação de rótulo: não entra no cálculo de preço nem no texto do detalhe).
+    // Campo fora da tela = vale o do cadastro do produto; valor inválido avisa e não insere.
+    { var _cdEl=document.getElementById('ob-capsdose'), _cdIt=_cdEl?_cnCapsDoseLer(_cdEl.value):{ ok:true, valor:_cnCapsDoseNum(f.capsPorDose) };
+      if((_cdEl && _cdEl.validity && _cdEl.validity.badInput) || !_cdIt.ok){ alert('Informe as cápsulas por dose: número inteiro igual ou maior que 1.'); return; }
+      opts.capsPorDose=_cdIt.valor; }
   } else {
     var qv=parseFloat((document.getElementById('ob-qspv')||{}).value)||120;
     var qu=(document.getElementById('ob-qspu')||{}).value||'g';
@@ -40183,9 +40476,14 @@ function _obAddItem(outro){
     item.descPct=_ob.itens[_obEditIdx].descPct||0; // edição preserva o desconto da linha
     { var _antE=_ob.itens[_obEditIdx]; // v280 — e a autorização do desconto acima do limite, se o produto continua o mesmo
       if(_antE && _antE.fid===item.fid && _antE.descEfAut!=null){ item.descEfAut=_antE.descEfAut; item.descAutVal=_antE.descAutVal; item.descAutCli=_antE.descAutCli; item.descAutPor=_antE.descAutPor; item.descAutEm=_antE.descAutEm; } }
+    // v284 — editar PRESERVA o dígito da requisição do item (item ainda sem dígito recebe o seu antes da troca)
+    if(!_ob._ccCaptura){ _obReqGarantir(_ob); item.req=_ob.itens[_obEditIdx].req; }
     _ob.itens[_obEditIdx]=item;
     _obEditIdx=null;
   } else {
+    // v284 — produto novo no orçamento: recebe o próximo dígito da requisição (nunca reaproveitado). O rascunho usado
+    // para montar produto do catálogo do cliente (_ccCaptura) não é orçamento: não recebe dígito.
+    if(!_ob._ccCaptura) item.req=_obReqNovo(_ob);
     _ob.itens.push(item);
   }
   _obSelFid=null;
@@ -40213,8 +40511,10 @@ function _obSalvar(gerarPdf, silencioso){
   var _fmMap={'PIX':'pix','Boleto':'boleto','Cartão de Crédito':'cartao','Cartão de Débito':'cartao','Transferência':'transferencia','Cheque':'outro','Convênio':'outro'};
   var ehAnest=(_ob.itens||[]).some(function(it){ var f=(catalogoNovo||[]).find(function(x){ return x.id===it.fid; }); return f && _cnEhAnest(f); }); // v276 — pela forma farmacêutica
   var novo=!_ob.id;
+  _obReqGarantir(_ob); // v284 — dígito da requisição: nenhum item é gravado sem o seu; o contador (reqSeq) é gravado junto, logo abaixo
   var orc={
     id:_ob.id||('orc'+Date.now()), num:_ob.num||_obNextNum(), detalhado:true,
+    reqSeq:_ob.reqSeq, // v284 — contador dos dígitos de requisição (o registro é montado campo a campo: sem esta linha o contador se perderia e um dígito excluído voltaria a ser usado)
     data:_ob.data||(typeof today==='function'?today():new Date().toISOString().slice(0,10)),
     status:_ob.status||'aberto', pedidoId:_ob.pedidoId||null, pedidoNum:_ob.pedidoNum||null,
     vendidoEm:_ob.vendidoEm||null, perdidoEm:_ob.perdidoEm||null, // v191 — carimbos das etapas (colunas das sub-abas)
@@ -40236,6 +40536,7 @@ function _obSalvar(gerarPdf, silencioso){
   if(_nvS.length){ try{ addAudit({id:orc.id, num:orc.num}, 'comercial', 'desconto acima de '+OB_DESC_LIMITE+'% autorizado (orçamento)', '—', (orc.clienteNome||'')+' — '+_nvS.join(' · ')); }catch(_e){} } // v280 — trilha: quem autorizou, quando e o quê
   if(_mdS.length){ try{ addAudit({id:orc.id, num:orc.num}, 'comercial', 'autorização de desconto acima de '+OB_DESC_LIMITE+'% alterada (orçamento)', '—', (orc.clienteNome||'')+' — '+_mdS.join(' · ')); }catch(_e){} } // ...e quando ela é reduzida ou retirada
   saveData();
+  try{ window._orcMes=_orcMesKey(orc); }catch(_e){} // v284 — a lista abre na aba do MÊS do orçamento que acabou de ser salvo
   try{ renderOrcamentosCrm(); }catch(_e){}
   if(silencioso) return orc;
   if(gerarPdf){ _obPdfDoc(orc); }
@@ -40614,6 +40915,7 @@ function _ccReceberItem(clienteId, it){ // chamado pelo _obAddItem quando o item
   var item=JSON.parse(JSON.stringify(it));
   if(!(item.composicao&&item.composicao.length)) item.composicao=JSON.parse(JSON.stringify((f&&f.composicao)||[])); // congela a composição
   delete item.qtd; delete item.descPct; delete item.avisos; delete item.avisosTxt;
+  delete item.req; // v284 — o dígito da requisição é do orçamento, nunca do produto guardado no catálogo do cliente
   _ccAbrirEdicao({ id:'cc'+Date.now().toString(36)+Math.floor(Math.random()*46656).toString(36), clienteId:clienteId, item:item, nomeCom:it.nomeCom||'', modoUso:String((f&&f.modoUso)||''), obs:'',
     precoCombinado:parseFloat(it.precoUnit)||0, pranchas:[], origem:'novo', ativo:true, criadoEm:Date.now(), criadoPor:(currentUser&&currentUser.name)||'' }, true);
 }
@@ -40730,6 +41032,7 @@ function _ccAddDoCatalogo(id){
   var probs=_ccProblemasEmb(_ccFormaDe(it), it.embalagemIds); // v277 — forma atual do produto
   if(!(catalogoNovo||[]).some(function(x){ return x && x.id===it.fid; })) probs.push('a fórmula de origem não está mais no catálogo');
   if(probs.length){ item.avisos=probs.length; item.avisosTxt=probs.slice(); }
+  item.req=_obReqNovo(_ob); // v284 — produto novo no orçamento: próximo dígito da requisição (sobrepõe qualquer dígito que viesse na cópia do catálogo do cliente)
   _ob.itens.push(item);
   if(probs.length){
     var cli=_ccCliente();
@@ -40778,6 +41081,7 @@ function _obFechar(){
     }
     var pu=_pusPed[ix]; // v280 — desconto da linha e desconto geral já distribuídos (produto do catálogo do cliente: preço combinado)
     itensPed.push(Object.assign({ produtoId:pid, formulaId:it.fid, codigo:it.codigo||'', nome:it.nome||'', qtd:parseFloat(it.qtd)||0,
+      req:(_obReqNum(it.req)||null), // v284 — dígito da requisição do produto (a requisição é "<nº do pedido>-<dígito>"); o _obSalvar acima já garantiu o dígito de todos os itens
       precoUnit:pu, precoTabela:+(parseFloat(it.precoUnit)||0).toFixed(2), embalagem:it.embalagemNome||'',
       custo:parseFloat(it.custoUnit)||0, desconto:Math.max(0, +(((parseFloat(it.precoUnit)||0)-pu)).toFixed(4)) }, (_obDescEfetivo(it, _ob)>OB_DESC_LIMITE+1e-6 && it.descEfAut!=null)?{ descAutPor:it.descAutPor||'', descAutEm:it.descAutEm||null }:{}, _ccCamposPedido(it, f))); // v273 — volumetria, composições (real e do PDF), modo de uso, nome comercial e a estrutura do item
   });
@@ -40816,6 +41120,423 @@ function _obFechar(){
 var _LECARE_LOGO_PNG='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAA/0AAAFfCAYAAAAcdKysAAAABHNCSVQICAgIfAhkiAAAAAFzUkdCAK7OHOkAACAASURBVHic7N15mGRVeT/w73uqeh2GYZlhZmrr6q6aaRh0UERABRWMAq4R4wIJStyISkTRYKImSmIkBBP84RI3XEhcogYVEzW4RVwwGAERRwaqqmvvGQYGBpjpru6q8/7+mGGfpZdz6ta9/f08Dz5Cd33PyzBz+773nHsOQERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERERE4SEL/WA+mUxZY9a4LefxTNvYwmTlRt/jEBEREREREUVNfKEftBJ7GSzOdVvO46nRKQBP9z0OERERERERUdSYoAsgIiIiIiIiIj/Y9BMRERERERFFFJt+IiIiIiIioohi009EREREREQUUWz6iYiIiIiIiCKKTT8RERERERFRRLHpJyIiIiIiIoooNv1EREREREREEcWmn4iIiIiIiCii2PQTERERERERRRSbfiIiIiIiIqKIYtNPREREREREFFFs+omIiIiIiIgiik0/ERERERERUUSx6SciIiIiIiKKKDb9RERERERERBHFpp+IiIiIiIgootj0ExEREREREUUUm34iIiIiIiKiiGLTT0RERERERBRRbPqJiIiIiIiIIopNPxEREREREVFEseknIiIiIiIiiig2/UREREREREQRxaafiIiIiIiIKKLY9BMRERERERFFFJt+IiIiIiIioohi009EREREREQUUWz6iYiIiIiIiCKKTT8RERERERFRRLHpJyIiIiIiIoooNv1EREREREREEcWmn4iIiIiIiCii2PQTERERERERRRSbfiIiIiIiIqKIYtNPREREREREFFFs+omIiIiIiIgiik0/ERERERERUUSx6SciIiIiIiKKKDb9RERERERERBHFpp+IiIiIiIgootj0ExEREREREUUUm34iIiIiIiKiiGLTT0RERERERBRRbPqJiIiIiIiIIopNPxEREREREVFEseknIiIiIiIiiig2/UREREREREQRxaafiIiIiIiIKKLY9BMRERERERFFFJt+IiIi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';
 // v266 — logomarca oficial da Lecare (extraída de LOGO LECARE.pdf em 1021x351, 10/11) — usada no cabeçalho do PDF do orçamento
 function _obPdfById(id){ var o=(orcamentosCrm||[]).find(function(x){ return x.id===id; }); if(o) _obPdfDoc(o); }
+// v284 — PDF DE PRODUÇÃO do orçamento (pedido do dono 02/12/2026): o botão já existe no rodapé do orçamento
+// aberto; o CONTEÚDO do documento será definido pelo dono depois. Até lá, o clique só informa que o documento
+// ainda não foi configurado — nada é gerado nem gravado.
+// Para implementar: montar o documento a partir de "o" (mesmo objeto que _obPdfDoc recebe).
+function _obPdfProducao(id){ var o=(orcamentosCrm||[]).find(function(x){ return x.id===id; }); if(!o) return; alert('PDF de produção do orçamento '+(o.num||'')+': o conteúdo deste documento ainda não foi configurado.\n\nNada foi gerado.'); }
+// ═══════════ v284 — PDF DE DESIGNER: FICHA DE RÓTULO (decisões do dono 02/12/2026) ═══════════
+// Ficha que o designer usa para produzir os rótulos de um pedido nascido de orçamento do sistema. Só existe depois de o
+// pedido ser APROVADO NO CAIXA (nada passa à frente do Caixa). Um produto por página (A4). Regras:
+// • Requisição = "<nº do pedido>-<dígito do produto>" (item.req); Lote = nº do pedido.
+// • Fabricação = data da aprovação no Caixa + 10 dias CORRIDOS; Validade = fabricação + prazo padrão da forma farmacêutica.
+// • Quantidade de rótulos = quantidade do item (frente e verso NÃO dobra).
+// • Modo de uso = o do cadastro do produto; Composição = ativos visíveis com as concentrações (mesma regra do PDF do orçamento).
+// • Embalagens: nome e foto de TODAS as do item; os dados do rótulo saem UMA vez, da embalagem que leva o rótulo (ver _pdEmbDoRotulo).
+// • Logotipo do cliente: NÃO entra (adiado pelo dono).
+// As datas são contas de calendário sobre ano/mês/dia (Date.UTC só como calculadora de calendário): nenhuma soma passa por
+// horário local, portanto não há como "virar o dia". A única leitura que depende do relógio é a conversão do instante
+// da aprovação (gravado em UTC, com hora) para a data: vale a data LOCAL do navegador, a mesma regra do today() que
+// carimba o D1 do pedido na aprovação.
+function _pdDiasNoMes(a, m){ return new Date(Date.UTC(a, m, 0)).getUTCDate(); } // m de 1 a 12
+function _pdMontaISO(a, m, d){ return String(a).padStart(4,'0')+'-'+String(m).padStart(2,'0')+'-'+String(d).padStart(2,'0'); }
+// v284 — "AAAA-MM-DD" em {a,m,d}; texto fora do formato ou data que não existe (31/02) devolve null
+function _pdPartes(iso){
+  var r=/^(\d{4})-(\d{2})-(\d{2})$/.exec(String(iso==null?'':iso).trim()); if(!r) return null;
+  var a=Number(r[1]), m=Number(r[2]), d=Number(r[3]);
+  if(a<1900 || m<1 || m>12 || d<1 || d>_pdDiasNoMes(a, m)) return null;
+  return { a:a, m:m, d:d };
+}
+// v284 — data + n dias corridos (n inteiro; pode ser negativo). Entrada inválida devolve ''
+function _pdSomaDias(iso, n){
+  var p=_pdPartes(iso); n=Number(n);
+  if(!p || !isFinite(n) || Math.floor(n)!==n) return '';
+  var t=new Date(Date.UTC(p.a, p.m-1, p.d+n));
+  return _pdMontaISO(t.getUTCFullYear(), t.getUTCMonth()+1, t.getUTCDate());
+}
+// v284 — data + n meses: mesmo dia do mês, n meses depois; se o mês de destino for menor, vale o último dia dele (31/01 + 1 mês = 28 ou 29/02)
+function _pdSomaMeses(iso, n){
+  var p=_pdPartes(iso); n=Number(n);
+  if(!p || !isFinite(n) || Math.floor(n)!==n) return '';
+  var tot=(p.a*12)+(p.m-1)+n, a=Math.floor(tot/12), m=(tot-(a*12))+1;
+  return _pdMontaISO(a, m, Math.min(p.d, _pdDiasNoMes(a, m)));
+}
+// v284 — data (AAAA-MM-DD) de um carimbo: texto que já é só data passa como está; instante (texto ISO com hora, ou
+// milissegundos) vira a data LOCAL do navegador (mesma regra do today()); vazio ou ilegível devolve ''
+function _pdDataISO(v){
+  if(v===null || v===undefined || v==='') return '';
+  if(typeof v==='string'){
+    var s=v.trim();
+    if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return _pdPartes(s)?s:'';
+    v=/^\d{11,}$/.test(s)?Number(s):Date.parse(s);
+  }
+  if(typeof v!=='number' || !isFinite(v)) return '';
+  var dt=new Date(v); if(isNaN(dt.getTime())) return '';
+  return _pdMontaISO(dt.getFullYear(), dt.getMonth()+1, dt.getDate());
+}
+function _pdDataBR(iso){ var p=_pdPartes(iso); return p?(String(p.d).padStart(2,'0')+'/'+String(p.m).padStart(2,'0')+'/'+String(p.a).padStart(4,'0')):''; }
+// v284 — FABRICAÇÃO = data da aprovação no Caixa + 10 dias CORRIDOS (aceita o carimbo ISO do Caixa ou milissegundos)
+function _pdFabricacaoData(aprovacao){ var d=_pdDataISO(aprovacao); return d?_pdSomaDias(d, 10):''; }
+// v284 — VALIDADE = fabricação + prazo (dias corridos, ou meses de calendário). Sem prazo válido ou sem fabricação devolve ''
+function _pdValidadeData(fabricacaoISO, validade, un){
+  var n=_ffValidadeNum(validade); if(n===null || !_pdPartes(fabricacaoISO)) return '';
+  return (_ffValidadeUn(un)==='meses')?_pdSomaMeses(fabricacaoISO, n):_pdSomaDias(fabricacaoISO, n);
+}
+// v284 — pedido APROVADO NO CAIXA (regra de ouro: tudo passa pelo Caixa antes): finalizado e não reprovado.
+// Mesma tolerância do restante do sistema (_rebuildCreditosFromOrders) para campo gravado como texto: vale true ou
+// 'true'; o texto 'false' NÃO é reprovado (nem finalizado).
+function _pdPedidoReprovado(p){ return !!(p && (p.caixaReprovado===true || p.caixaReprovado==='true')); }
+function _pdPedidoAprovado(p){ return !!(p && (p.caixaFinalizado===true || p.caixaFinalizado==='true') && !_pdPedidoReprovado(p)); }
+// v284 — FABRICAÇÃO TRAVADA NA PRIMEIRA APROVAÇÃO DO CAIXA (decisão do dono 02/12/2026): caixaAprovadoEm é apagado no
+// estorno e regravado na reaprovação; caixaPrimeiraAprovEm é gravado UMA vez, na primeira aprovação, e nunca mais é
+// apagado nem alterado (o estorno não mexe nele). Chamada logo depois de cada gravação de caixaAprovadoEm numa APROVAÇÃO.
+function _pdCarimbaPrimeiraAprov(ped){ if(ped && !ped.caixaPrimeiraAprovEm && ped.caixaAprovadoEm) ped.caixaPrimeiraAprovEm=ped.caixaAprovadoEm; return ped; }
+// v284 — data-base da ficha ("aprovação no Caixa" e fabricação): a primeira aprovação; pedido aprovado antes desta versão (sem o carimbo) usa caixaAprovadoEm
+function _pdAprovacaoBase(ped){ return (ped && (ped.caixaPrimeiraAprovEm || ped.caixaAprovadoEm)) || ''; }
+// v284 — o pedido NASCEU de orçamento do sistema? Há orçamento detalhado com pedidoId igual ao id do pedido (comparado
+// como texto) OU algum item do pedido carrega a estrutura do orçamento (objeto "orc", gravado pelo _obFechar).
+function _pdPedidoDeOrcamento(ped){
+  if(!ped) return false;
+  if((orcamentosCrm||[]).some(function(q){ return q && q.detalhado && q.pedidoId!==null && q.pedidoId!==undefined && q.pedidoId!=='' && String(q.pedidoId)===String(ped.id); })) return true;
+  return (Array.isArray(ped.itens)?ped.itens:[]).some(function(it){ return !!(it && it.orc && typeof it.orc==='object'); });
+}
+// v284 — pedido nascido de orçamento do sistema NÃO é alterado depois de aprovado no Caixa, nem pelo administrador
+// (regra do dono 02/12/2026: para alterar, estornar no Caixa, alterar e aprovar de novo). Devolve a mensagem do bloqueio, ou ''.
+function _pdTravaProdutosMsg(ped){
+  if(!(_pdPedidoDeOrcamento(ped) && _pdPedidoAprovado(ped))) return '';
+  return 'Este pedido nasceu de um orçamento do sistema e já foi aprovado no Caixa — os produtos não podem mais ser alterados.\n\nPara alterar, estorne o pedido no Caixa (Caixa → Finalizados), faça a alteração e aprove de novo.';
+}
+// v284 — a ficha de rótulo pode ser gerada? Devolve { ok, motivo, pedido }: orçamento detalhado, vendido (com pedido
+// existente em Gestão a Vista) e pedido aprovado no Caixa. Usada pelo gerador e pela exibição dos botões.
+function _pdDisponivel(o){
+  if(!o) return { ok:false, motivo:'orçamento não encontrado.', pedido:null };
+  if(!o.detalhado) return { ok:false, motivo:'este orçamento é do registro antigo, sem os produtos detalhados — a ficha de rótulo só existe para orçamento montado no sistema.', pedido:null };
+  if(o.pedidoId===null || o.pedidoId===undefined || o.pedidoId==='') return { ok:false, motivo:'este orçamento ainda não virou pedido — a ficha de rótulo só é gerada depois da venda e da aprovação do pedido no Caixa.', pedido:null };
+  var ped=(orders||[]).find(function(x){ return x && String(x.id)===String(o.pedidoId); })||null;
+  if(!ped) return { ok:false, motivo:'o pedido '+(o.pedidoNum||'')+' deste orçamento não foi encontrado entre os pedidos carregados nesta sessão (pode ter sido excluído).', pedido:null };
+  if(!_pdPedidoAprovado(ped)) return { ok:false, motivo:(_pdPedidoReprovado(ped)?('o pedido '+(ped.num||'')+' foi REPROVADO no Caixa.'):('o pedido '+(ped.num||'')+' ainda não foi aprovado no Caixa — a ficha de rótulo só é gerada depois da aprovação.')), pedido:ped };
+  return { ok:true, motivo:'', pedido:ped };
+}
+// v284 — QUAL EMBALAGEM DO ITEM LEVA O RÓTULO (regra do dono 02/12/2026) — a categoria da embalagem decide:
+// • item com UMA embalagem: é o Kit Completo, e é ele que tem os dados do rótulo;
+// • item com MAIS de uma: é uma composição (corpo + tampa + componentes) e quem tem os dados do rótulo é o FRASCO (corpo);
+// • tampa e componente NÃO levam rótulo.
+// Recebe os cadastros das embalagens do item e devolve a que leva o rótulo, ou null (nenhuma kit nem corpo, ou categoria vazia).
+function _pdEmbDoRotulo(embs){
+  var l=(embs||[]).filter(function(e){ return !!e; });
+  if(!l.length) return null;
+  var acha=function(k){ for(var i=0;i<l.length;i++){ if(_embCat(l[i])===k) return l[i]; } return null; };
+  if(l.length===1) return (_embCat(l[0])==='kit' || _embCat(l[0])==='corpo')?l[0]:null;
+  return acha('corpo')||acha('kit')||null;
+}
+// v284 — aviso para quando NENHUMA embalagem do item leva o rótulo (o _pdEmbDoRotulo devolveu null). "Categoria não
+// definida" só quando há embalagem realmente sem categoria; tampa ou componente sozinhos têm mensagem própria (a
+// categoria está definida — o que falta é o kit ou o frasco). "total" = quantas embalagens o item aponta.
+function _pdSemRotuloMsg(achadas, total){
+  var l=(achadas||[]).filter(function(e){ return !!e; });
+  var NOME={ tampa:'Tampa de embalagem', componente:'Componente de embalagem' };
+  if(l.some(function(e){ return !_embCat(e); })) return 'Não foi possível identificar a embalagem que leva o rótulo (categoria não definida no cadastro)';
+  if(!l.length || (Number(total)||0)>l.length) return 'Não foi possível identificar a embalagem que leva o rótulo (embalagem não encontrada no catálogo)';
+  var cats=[]; l.forEach(function(e){ var k=_embCat(e); if(NOME[k] && cats.indexOf(k)<0) cats.push(k); });
+  if(l.length===1 && cats.length===1) return 'A embalagem deste produto é '+(cats[0]==='tampa'?'uma ':'um ')+NOME[cats[0]]+', que não leva rótulo — falta o kit ou o frasco no cadastro do produto.';
+  if(cats.length) return 'As embalagens deste produto são só '+cats.map(function(k){ return NOME[k]; }).join(' e ')+', que não levam rótulo — falta o kit ou o frasco no cadastro do produto.';
+  return 'Não foi possível identificar a embalagem que leva o rótulo (categoria não definida no cadastro)';
+}
+// v284 — CASAMENTO dos produtos do orçamento com os itens do PEDIDO (o pedido é a fonte do que foi vendido e pode ter
+// sido alterado depois da venda pelo "Informar produtos"). Devolve { modo, pares:[{it, ped}], extras:[itens do pedido sem par] }:
+// • 'req'     — o pedido tem dígito de requisição: casa pelo dígito. Produto do orçamento sem par = não consta mais
+//               no pedido (removido, ou trocado por outro: item novo nasce sem dígito); item do pedido sem par = extra.
+// • 'posicao' — pedido anterior a esta versão (nenhum item com dígito): casa pela posição SOMENTE se as duas listas
+//               têm o mesmo tamanho e o mesmo produto (fórmula) em cada posição.
+// • 'nenhum'  — não casou: a ficha segue só com o orçamento (sem conferência com o pedido).
+function _pdCasarItens(itensOrc, itensPed){
+  var A=(itensOrc||[]).filter(function(x){ return !!x; }), B=(itensPed||[]).filter(function(x){ return !!x; });
+  if(B.some(function(p){ return _obReqNum(p.req)>0; })){
+    var usado=B.map(function(){ return false; });
+    var pares=A.map(function(it){
+      var r=_obReqNum(it.req), k=-1;
+      if(r){ for(var j=0;j<B.length;j++){ if(!usado[j] && _obReqNum(B[j].req)===r){ k=j; break; } } }
+      if(k>=0) usado[k]=true;
+      return { it:it, ped:(k>=0?B[k]:null) };
+    });
+    return { modo:'req', pares:pares, extras:B.filter(function(p, j){ return !usado[j]; }) };
+  }
+  if(A.length && A.length===B.length && A.every(function(it, i){ return !!it.fid && !!B[i].formulaId && String(B[i].formulaId)===String(it.fid); })){
+    return { modo:'posicao', pares:A.map(function(it, i){ return { it:it, ped:B[i] }; }), extras:[] };
+  }
+  return { modo:'nenhum', pares:A.map(function(it){ return { it:it, ped:null }; }), extras:[] };
+}
+// v284 — DIVERGÊNCIAS entre o produto do orçamento e o item casado do pedido: quantidade, volumetria e embalagem
+// (os três campos que o "Informar produtos" altera). Volumetria e embalagem são comparadas como o texto que o pedido
+// guarda — o mesmo texto que o _obFechar gravou a partir do orçamento (_ccVolumetria e embalagemNome). Campo que o
+// item do pedido não tem (pedido antigo, sem volumetria gravada) não é comparado. Devolve [{campo, orc, ped}].
+function _pdDivergencias(it, pi){
+  var out=[]; if(!it || !pi) return out;
+  var txt=function(v){ return String(v==null?'':v).trim(); };
+  var qO=parseFloat(it.qtd)||0, qP=parseFloat(pi.qtd)||0;
+  if(Math.abs(qO-qP)>1e-9) out.push({ campo:'quantidade', orc:_pdNum(qO), ped:_pdNum(qP) });
+  if(pi.volumetria!==undefined && pi.volumetria!==null){
+    var f=it.fid?((catalogoNovo||[]).find(function(x){ return x && x.id===it.fid; })||null):null;
+    var vO=txt(_ccVolumetria(it.forma||(f&&f.forma), it.opts)), vP=txt(pi.volumetria);
+    if(vO!==vP) out.push({ campo:'volumetria', orc:vO, ped:vP });
+  }
+  if(pi.embalagem!==undefined && pi.embalagem!==null){
+    var eO=txt(it.embalagemNome), eP=txt(pi.embalagem);
+    if(eO!==eP) out.push({ campo:'embalagem', orc:eO, ped:eP });
+  }
+  return out;
+}
+// v284 — texto do aviso de divergência (vai em destaque no topo da página do produto); sem divergência devolve ''
+function _pdAvisoDivergencia(divs){
+  if(!divs || !divs.length) return '';
+  return 'ATENÇÃO: este produto foi alterado no pedido depois da venda — '+divs.map(function(d){ return d.campo+': '+(d.orc||'(vazio)')+' no orçamento x '+(d.ped||'(vazio)')+' no pedido'; }).join('; ')+'. Confira com o Comercial antes de produzir o rótulo.';
+}
+// v284 — número do cadastro em texto (vírgula decimal); vazio ou ilegível devolve ''
+function _pdNum(v){ if(v===null || v===undefined || v==='') return ''; var n=Number(v); return isFinite(n)?String(n).replace('.', ','):''; }
+function _pdMedida(larg, alt){
+  var L=_pdNum(larg), A=_pdNum(alt);
+  if(L && A) return L+' × '+A+' mm (largura × altura)';
+  if(L || A) return 'largura '+(L?(L+' mm'):'não informada')+' · altura '+(A?(A+' mm'):'não informada');
+  return 'não informadas';
+}
+// v284 — dados do rótulo cadastrados na embalagem, em pares [rótulo do campo, valor]; rótulo sem tipo (modo) = lista vazia
+function _pdRotuloLinhas(r){
+  if(!r || !r.modo) return [];
+  var fv=(r.modo==='frente_verso');
+  var fmt={ retangular:'Retangular', quadrado:'Quadrado', redondo:'Redondo', oval:'Oval', especial:'Especial (ver observações)' };
+  var out=[];
+  out.push(['Tipo de rótulo', fv?'Frente e verso':(r.modo==='inteiro'?'Inteiro':String(r.modo))]);
+  out.push(['Formato', r.formato?(Object.prototype.hasOwnProperty.call(fmt, r.formato)?fmt[r.formato]:String(r.formato)):'não informado']);
+  if(fv){ out.push(['Medidas da frente', _pdMedida(r.larg, r.alt)]); out.push(['Medidas do verso', _pdMedida(r.largV, r.altV)]); }
+  else out.push(['Medidas', _pdMedida(r.larg, r.alt)]);
+  out.push(['Cor', (r.cor==='branco')?'Branco':((r.cor==='transparente')?'Transparente':(r.cor?String(r.cor):'não informada'))]);
+  out.push(['Acabamento', (r.acabamento==='brilho')?'Brilho':((r.acabamento==='fosco')?'Fosco':(r.acabamento?String(r.acabamento):'não informado'))]);
+  out.push(['Gráfica indicada', String(r.grafica||'').trim()||'não informada']);
+  out.push(['Observações do rótulo', String(r.obs||'').trim()||'nenhuma']);
+  return out;
+}
+// v284 — composição que vai para o rótulo, uma linha por componente — MESMA regra do PDF do orçamento (_obPdfDoc e
+// _ccCompPdf): componente não excipiente, não invisível e com dose maior que zero (ou excipiente marcado "mostrar no
+// PDF", como qsp); nome = nome comercial do item, senão o do cadastro do insumo, senão o nome do componente.
+function _pdCompLinhas(comp){
+  return (comp||[]).filter(function(cp){ return cp && ((cp.papel!=='excipiente' && !cp.invisivel && (parseFloat(cp.dose)||0)>0) || (cp.papel==='excipiente' && cp.pdfMostrar)); }).map(function(cp){
+    var ins=(insumos||[]).find(function(x){ return x && x.id===cp.insumoId; });
+    var nm=(String(cp.nomeComercial||'').trim())||(ins&&String(ins.nomeComercial||'').trim())||cp.nome||'';
+    return (cp.papel==='excipiente')?(nm+' qsp'):(nm+' '+cp.dose+(cp.unidade||'%'));
+  });
+}
+// v284 — tudo o que a ficha mostra de UM produto do orçamento (sem HTML: é o que os testes conferem).
+// "par" = { ped: item casado do pedido (ou null), modo: 'req' | 'posicao' | 'nenhum' } (ver _pdCasarItens). Havendo item
+// casado, o PEDIDO é a fonte do que ele congelou na venda: composição (texto pronto do PDF — composicaoPdf — usado como
+// está; sem ele, a composição guardada em orc.composicao, pela regra dos ativos visíveis), modo de uso e quantidade.
+// O cadastro atual do produto só entra quando o pedido não tem o dado.
+function _pdItemDados(it, ped, par){
+  it=it||{}; ped=ped||{}; par=par||{};
+  var pi=par.ped||null;
+  var intPos=function(v){ var n=Number(v); return (v!==null && v!==undefined && v!=='' && isFinite(n) && n>=1 && Math.floor(n)===n)?n:0; };
+  var f=it.fid?((catalogoNovo||[]).find(function(x){ return x && x.id===it.fid; })||null):null;
+  var opts=it.opts||{};
+  var numPed=String(ped.num==null?'':ped.num).trim(), req=_obReqNum(it.req);
+  var formaId=_ccFormaDe(it), formaObj=_ffForma(formaId), caps=_cnEhCaps(formaId);
+  var formaNome=formaId?_cnFormaLbl(formaId):'';
+  var vol;
+  if(caps) vol=(intPos(opts.nCaps)?(intPos(opts.nCaps)+' cápsulas'):'número de cápsulas não informado')+', tamanho '+(String(opts.capsTam==null?'':opts.capsTam).trim()||'não informado');
+  else vol=_pdNum(opts.qspValor)?(_pdNum(opts.qspValor)+' '+(opts.qspUn||'g')):'não informada';
+  // v284 — cápsulas por dose: a do item; sem ela, a do cadastro do produto; sem nenhuma, 1
+  var nDose=caps?(intPos(opts.capsPorDose)||intPos(f&&f.capsPorDose)||1):0;
+  var fab=_pdFabricacaoData(_pdAprovacaoBase(ped)); // v284 — base = PRIMEIRA aprovação no Caixa (não muda com estorno e reaprovação)
+  var valPrazo=formaObj?_ffValidadePrazoTxt(formaObj.validade, formaObj.validadeUn):'';
+  var valData=(valPrazo && fab)?_pdValidadeData(fab, formaObj.validade, formaObj.validadeUn):'';
+  var comp=(it.composicao && it.composicao.length)?it.composicao:(f?(f.composicao||[]):[]); // a composição do item (personalizado) prevalece sobre a do cadastro
+  var ids=(it.embalagemIds && it.embalagemIds.length)?it.embalagemIds:(it.embalagemId?[it.embalagemId]:[]);
+  var embs=ids.map(function(eid){ return { id:eid, e:((insumos||[]).find(function(x){ return x && x.id===eid; })||null) }; });
+  var achadas=embs.map(function(x){ return x.e; }).filter(function(e){ return !!e; });
+  var modoCad=f?String(f.modoUso||'').trim():'', modoItem=String(it.modoUso||'').trim();
+  // v284 — fonte = o PEDIDO, quando ele tem o dado (congelado na venda pelo _ccCamposPedido)
+  var modoPed=pi?String(pi.modoUso||'').trim():'';
+  var compTexto='', compLinhas, compFonte;
+  if(pi && typeof pi.composicaoPdf==='string' && pi.composicaoPdf.trim()){ compTexto=pi.composicaoPdf.trim(); compLinhas=[compTexto]; compFonte='pedido'; } // texto pronto do PDF: sai como está, sem reprocessar
+  else if(pi && pi.orc && Array.isArray(pi.orc.composicao) && pi.orc.composicao.length){ compLinhas=_pdCompLinhas(pi.orc.composicao); compFonte='pedido'; }
+  else { compLinhas=_pdCompLinhas(comp); compFonte=(it.composicao && it.composicao.length)?'orcamento':'cadastro'; }
+  return {
+    produto:f, requisicao:numPed+'-'+(req?req:'?'), req:req, lote:numPed,
+    nomeRotulo:String(it.nomeCom||'').trim()||String(it.nome||''), nomeCatalogo:String(it.nome||''), codigo:String(it.codigo||''),
+    formaId:formaId, formaNome:formaNome, caps:caps, volumetria:vol, capsPorDose:nDose,
+    qtdRotulos:(pi?(parseFloat(pi.qtd)||0):(parseFloat(it.qtd)||0)), // v284 — quantidade do PEDIDO quando há item casado
+    fabricacao:fab, validadePrazo:valPrazo, validadeData:valData,
+    modoUso:(modoPed||modoCad), modoUsoFonte:(modoPed?'pedido':'cadastro'),
+    modoUsoItem:((!modoPed && modoItem && modoItem!==modoCad)?modoItem:''), // modo de uso próprio do item (catálogo do cliente): só é apontado quando o pedido não tem o dado e ele difere do cadastro
+    composicao:compLinhas, composicaoTexto:compTexto, composicaoFonte:compFonte,
+    embs:embs, embsAchadas:achadas, embRotulo:_pdEmbDoRotulo(achadas),
+    itemPedido:pi, casamento:(par.modo||'nenhum'),
+    foraDoPedido:(par.modo==='req' && !pi), // v284 — o pedido tem dígitos e nenhum item dele é este produto
+    divergencias:(pi?_pdDivergencias(it, pi):[])
+  };
+}
+// v284 — HTML completo da ficha (um produto por página). Todo texto vindo de dados passa por escapeHtml.
+function _pdDocHtml(o, ped){
+  o=o||{}; ped=ped||{};
+  var E=function(v){ return escapeHtml(String(v==null?'':v)); };
+  var itens=(o.itens||[]).filter(function(it){ return !!it; }), n=itens.length;
+  var numPed=String(ped.num==null?'':ped.num).trim()||String(o.pedidoNum||'').trim();
+  var aprov=_pdDataISO(_pdAprovacaoBase(ped)), prev=String(ped.previsao||'').trim(); // v284 — "aprovação no Caixa" = a PRIMEIRA aprovação
+  // v284 — observações: SOMENTE a do PEDIDO (decisão do dono 02/12/2026: a ficha é documento do pedido — venda concluída;
+  // orçamento subentende venda ainda não concluída). Pedido sem observação = a linha não aparece (não cai para a do orçamento).
+  var obsP=String(ped.obs||'').trim();
+  var obsHtml=obsP?('<div>'+E(obsP)+'</div>'):'';
+  var kv=function(rot, valHtml, cls){ return '<tr'+(cls?' class="'+cls+'"':'')+'><th>'+E(rot)+'</th><td>'+valHtml+'</td></tr>'; };
+  var falta=function(txt){ return '<span class="falta">'+E(txt)+'</span>'; };
+  var par=function(r1, v1, r2, v2){ return '<tr><th>'+E(r1)+'</th><td>'+v1+'</td><th>'+E(r2)+'</th><td>'+v2+'</td></tr>'; };
+  var larga=function(rot, valHtml){ return '<tr><th>'+E(rot)+'</th><td colspan="3">'+valHtml+'</td></tr>'; };
+  // v284 — dados do rótulo em duas colunas lado a lado (a ficha de um produto tem de caber em uma página A4)
+  var rotTabela=function(r){
+    var ls=_pdRotuloLinhas(r), meio=Math.ceil(ls.length/2);
+    var tb=function(a){ return '<table class="kv">'+a.map(function(l){ return kv(l[0], E(l[1])); }).join('')+'</table>'; };
+    return '<div class="duas">'+tb(ls.slice(0, meio))+tb(ls.slice(meio))+'</div>';
+  };
+  // v284 — cada produto do orçamento é casado com o item do pedido (dígito da requisição; pedido antigo, pela posição)
+  var cas=_pdCasarItens(itens, ped.itens);
+  var temExtras=cas.extras.length>0;
+  var cabHtml=function(selo){
+    return '<div class="topbar"></div>'+
+      '<div class="cab"><div class="brand"><img src="'+_LECARE_LOGO_PNG+'" alt="LeCare"></div>'+
+        '<div class="docnum"><div class="t">Ficha de rótulo — Designer</div><div class="n">Pedido '+E(numPed)+'</div><div class="d">'+E(selo)+'</div></div></div>'+
+      '<div class="cli">'+
+        '<div><div class="lb">Cliente</div><b>'+E(ped.cliente||o.clienteNome||'')+'</b></div>'+
+        '<div><div class="lb">Vendedor</div><div class="vl">'+(String(o.responsavel||'').trim()?E(o.responsavel):falta('não informado'))+'</div></div>'+
+        '<div><div class="lb">Aprovação no Caixa</div><div class="vl num">'+(aprov?E(_pdDataBR(aprov)):falta('data não registrada'))+'</div></div>'+
+        '<div><div class="lb">Prazo de envio</div><div class="vl num">'+(prev?E(_pdDataBR(prev)||prev):falta('não definido'))+'</div></div>'+
+        (obsHtml?'<div class="full"><div class="lb">Observações</div><div class="vl">'+obsHtml+'</div></div>':'')+
+      '</div>';
+  };
+  var geradoEm=E(_pdDataBR(_pdDataISO(Date.now())));
+  var paginas=itens.map(function(it, i){
+    var d=_pdItemDados(it, Object.assign({}, ped, { num:numPed }), { ped:cas.pares[i].ped, modo:cas.modo });
+    var cab=cabHtml('Produto '+(i+1)+' de '+n)+
+      // v284 — avisos em destaque no topo da página: produto que saiu do pedido, ou alterado no pedido depois da venda (a ficha é gerada mesmo assim)
+      (d.foraDoPedido?'<div class="aviso topo">ATENÇÃO: este produto não consta mais no pedido.</div>':'')+
+      (d.divergencias.length?('<div class="aviso topo">'+E(_pdAvisoDivergencia(d.divergencias))+'</div>'):'');
+    var valHtml;
+    if(!d.validadePrazo) valHtml=falta('validade padrão não cadastrada na forma '+(d.formaNome||'(forma não informada)'));
+    else valHtml=E(d.validadePrazo)+' — '+(d.validadeData?('<b>'+E(_pdDataBR(d.validadeData))+'</b>'):falta('data não calculada (sem data de fabricação)'));
+    // v284 — campos curtos em pares na mesma linha; os dois nomes ocupam a linha inteira (a ficha de um produto tem de caber em uma página A4)
+    var qtdHtml='<b>'+E(d.qtdRotulos)+'</b>';
+    var prod='<div class="sec">Produto</div><table class="kv q">'+
+      par('Requisição', '<b class="dest">'+E(d.requisicao)+'</b>', 'Lote', '<b>'+E(d.lote)+'</b>')+
+      larga('Nome no rótulo', '<b class="dest">'+E(d.nomeRotulo)+'</b>')+
+      larga('Nome no catálogo', E(d.nomeCatalogo)+(d.codigo?' <span class="cod">(código '+E(d.codigo)+')</span>':''))+
+      par('Forma farmacêutica', d.formaNome?E(d.formaNome):falta('não informada'), 'Volumetria', E(d.volumetria))+
+      (d.caps?par('Dose', E(d.capsPorDose+(d.capsPorDose===1?' cápsula':' cápsulas')), 'Quantidade de rótulos', qtdHtml):larga('Quantidade de rótulos', qtdHtml))+
+      par('Fabricação', d.fabricacao?('<b>'+E(_pdDataBR(d.fabricacao))+'</b> <span class="cod">(aprovação no Caixa + 10 dias corridos)</span>'):falta('não calculada — o pedido não tem a data da aprovação no Caixa registrada'), 'Validade', valHtml)+
+    '</table>';
+    var modo='<div class="sec">Modo de uso</div>'+
+      (d.modoUso?('<div class="txt">'+E(d.modoUso)+'</div>'):('<div class="txt">'+falta(d.produto?'não cadastrado no produto':'produto não encontrado no catálogo — modo de uso não disponível')+'</div>'))+
+      (d.modoUsoItem?('<div class="aviso">Atenção: este produto foi inserido com um modo de uso próprio (catálogo do cliente), diferente do cadastro do produto: “'+E(d.modoUsoItem)+'”. Confirmar com o comercial qual texto vai no rótulo.</div>'):'');
+    // v284 — composição congelada no pedido como texto pronto: sai como está (um bloco de texto); nas demais fontes, uma linha por componente
+    var compH='<div class="sec">Composição</div>'+
+      (d.composicaoTexto?('<div class="txt">'+E(d.composicaoTexto)+'</div>')
+        :(d.composicao.length?('<ul class="comp">'+d.composicao.map(function(l){ return '<li>'+E(l)+'</li>'; }).join('')+'</ul>'):('<div class="txt">'+falta('nenhum componente visível na composição deste produto')+'</div>')));
+    var embH='<div class="sec">Embalagens</div>';
+    if(!d.embs.length) embH+='<div class="txt">'+falta('produto sem embalagem informada no orçamento')+'</div>';
+    else embH+='<div class="embs">'+d.embs.map(function(x){
+      var e=x.e;
+      if(!e) return '<div class="emb"><div class="foto semfoto">—</div><div class="en">'+falta('embalagem não encontrada no catálogo')+'</div></div>';
+      var cat=String(_embCatNorm(e.categoria)||'').trim();
+      return '<div class="emb">'+
+        (e.fotoUrl?('<div class="foto"><img src="'+E(e.fotoUrl)+'" alt=""></div>'):'<div class="foto semfoto">sem foto cadastrada</div>')+
+        '<div class="en"><b>'+E(e.nome||'')+'</b>'+(e.codigo?' <span class="cod">('+E(e.codigo)+')</span>':'')+'</div>'+
+        '<div class="ec">'+(cat?E(cat):'sem categoria no cadastro')+((d.embRotulo && d.embRotulo===e)?' · <b>leva o rótulo</b>':'')+'</div>'+
+      '</div>';
+    }).join('')+'</div>';
+    // v284 — dados do rótulo: UMA vez por produto, da embalagem que leva o rótulo (kit; na composição, o corpo). Tampa e componente não geram aviso.
+    var rotH='';
+    if(d.embs.length){
+      rotH='<div class="sec">Rótulo</div>';
+      if(d.embRotulo){
+        if(d.embRotulo.rotulo && d.embRotulo.rotulo.modo) rotH+='<div class="orig">Dados cadastrados na embalagem <b>'+E(d.embRotulo.nome||'')+'</b></div>'+rotTabela(d.embRotulo.rotulo);
+        else rotH+='<div class="aviso">Rótulo não cadastrado na embalagem '+E(d.embRotulo.nome||'')+'</div>';
+      } else {
+        // v284 — o motivo certo de não haver embalagem do rótulo (categoria vazia, embalagem fora do catálogo, ou só tampa/componente)
+        rotH+='<div class="aviso">'+E(_pdSemRotuloMsg(d.embsAchadas, d.embs.length))+'</div>'+
+          d.embsAchadas.filter(function(e){ return e.rotulo && e.rotulo.modo; }).map(function(e){ return '<div class="orig">Dados de rótulo cadastrados na embalagem <b>'+E(e.nome||'')+'</b></div>'+rotTabela(e.rotulo); }).join('');
+      }
+    }
+    return '<div class="pg'+((i===n-1 && !temExtras)?' ult':'')+'">'+cab+prod+modo+compH+embH+rotH+
+      '<div class="rod">Requisição '+E(d.requisicao)+' · Pedido '+E(numPed)+' · Produto '+(i+1)+' de '+n+' · Orçamento '+E(o.num||'')+' · gerado pelo sistema Lecare Gestão em '+geradoEm+
+        (cas.modo==='nenhum'?' · dados do orçamento, sem conferência com os itens do pedido':'')+'</div></div>'; // v284 — não casou com o pedido: a ficha segue só com o orçamento, e o rodapé diz isso
+  }).join('');
+  // v284 — produto que está no pedido e não está no orçamento: página final de aviso (não há dados de rótulo para ele)
+  if(temExtras){
+    paginas+='<div class="pg ult">'+cabHtml('Aviso')+
+      '<div class="aviso topo">ATENÇÃO: o pedido tem '+(cas.extras.length===1?'1 produto que não está':(cas.extras.length+' produtos que não estão'))+' no orçamento — produto incluído direto no pedido, sem dados de rótulo no orçamento. Confira com o Comercial antes de produzir.</div>'+
+      '<div class="sec">Produtos do pedido sem ficha de rótulo</div>'+
+      '<table class="kv ext"><tr><th>Produto</th><th>Código</th><th>Quantidade</th><th>Volumetria</th><th>Embalagem</th></tr>'+
+      cas.extras.map(function(p){ return '<tr><td><b>'+E(String(p.nomeCom||'').trim()||p.nome||'')+'</b></td><td>'+E(p.codigo||'')+'</td><td>'+E(_pdNum(parseFloat(p.qtd)||0))+'</td><td>'+E(p.volumetria||'')+'</td><td>'+E(p.embalagem||'')+'</td></tr>'; }).join('')+
+      '</table>'+
+      '<div class="rod">Pedido '+E(numPed)+' · Orçamento '+E(o.num||'')+' · gerado pelo sistema Lecare Gestão em '+geradoEm+'</div></div>';
+  }
+  return '<html lang="pt-BR"><head><meta charset="UTF-8"><title>Ficha de rótulo — pedido '+E(numPed)+' — Lecare</title><style>'+
+    '@page{size:A4;margin:12mm 11mm 14mm}'+
+    '*{box-sizing:border-box}body{font-family:"Segoe UI",Helvetica,Arial,sans-serif;color:#231B18;font-size:12px;margin:0;-webkit-print-color-adjust:exact;print-color-adjust:exact}'+
+    '.pg{max-width:860px;margin:0 auto;padding:0 2px;page-break-after:always;break-after:page}'+
+    '.pg.ult{page-break-after:auto;break-after:auto}'+
+    '.topbar{height:6px;background:#72243E;border-radius:0 0 4px 4px;margin-bottom:10px}'+
+    '.cab{display:flex;justify-content:space-between;align-items:center;gap:16px;margin-bottom:10px}'+
+    '.brand img{height:42px;display:block}'+
+    '.docnum{text-align:right}.docnum .t{font-size:9.5px;text-transform:uppercase;letter-spacing:.2em;color:#6B5E58}.docnum .n{font-size:22px;font-weight:800;color:#72243E;line-height:1.15}.docnum .d{display:inline-block;margin-top:4px;font-size:10.5px;color:#72243E;background:#F7EDF0;border:1px solid #E4CDD5;border-radius:12px;padding:2px 10px;font-weight:600}'+
+    '.cli{background:#FAF6F3;border:1px solid #E9DED7;border-left:4px solid #72243E;border-radius:10px;padding:8px 14px;display:grid;grid-template-columns:1.6fr 1fr 1fr 1fr;gap:6px 18px}'+
+    '.cli .full{grid-column:1 / -1}.cli b{font-size:14px}.cli .lb{font-size:9px;text-transform:uppercase;letter-spacing:.1em;color:#9B8C84;margin-bottom:2px}.cli .vl{font-size:12px;color:#3A312C;word-break:break-word}.cli .rl{color:#8A7D75}'+
+    '.num{font-variant-numeric:tabular-nums}'+
+    '.sec{display:flex;align-items:center;gap:8px;font-size:10px;font-weight:700;text-transform:uppercase;letter-spacing:.16em;color:#72243E;margin:10px 0 5px;page-break-after:avoid}'+
+    '.sec:after{content:"";flex:1;height:1px;background:#E9DED7}'+
+    'table.kv{width:100%;border-collapse:separate;border-spacing:0;border:1px solid #E9DED7;border-radius:10px;overflow:hidden}'+
+    'table.kv th{width:170px;text-align:left;font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:#6B5E58;background:#F7F1EC;padding:4px 10px;border-bottom:1px solid #EFE7E1;vertical-align:top;font-weight:700}'+
+    'table.kv td{padding:4px 10px;border-bottom:1px solid #EFE7E1;font-size:12px;vertical-align:top;word-break:break-word}'+
+    'table.kv tr:last-child th,table.kv tr:last-child td{border-bottom:none}'+
+    'table.kv.q{table-layout:fixed}table.kv.q th{width:136px}'+
+    '.duas{display:flex;gap:10px;align-items:flex-start}.duas table.kv th{width:128px}'+
+    '.dest{font-size:15px;color:#3A1220}.cod{font-size:10.5px;color:#8A7D75;font-weight:400}'+
+    '.txt{border:1px solid #E9DED7;border-radius:10px;padding:6px 10px;font-size:12px;white-space:pre-wrap;word-break:break-word}'+
+    '.comp{margin:0;padding:6px 10px 6px 26px;border:1px solid #E9DED7;border-radius:10px;font-size:12px;columns:2;column-gap:28px}.comp li{margin:1px 0;break-inside:avoid}'+
+    '.embs{display:flex;flex-wrap:wrap;gap:10px}'+
+    '.emb{width:150px;border:1px solid #E9DED7;border-radius:10px;padding:6px;page-break-inside:avoid;break-inside:avoid}'+
+    '.emb .foto{height:84px;display:flex;align-items:center;justify-content:center;background:#FAF6F3;border-radius:8px;margin-bottom:6px;overflow:hidden}'+
+    '.emb .foto img{max-width:100%;max-height:84px;object-fit:contain;display:block}'+
+    '.emb .semfoto{font-size:10.5px;color:#9B8C84}'+
+    '.emb .en{font-size:11.5px;word-break:break-word}.emb .ec{font-size:10px;color:#6B5E58;margin-top:2px}'+
+    '.orig{font-size:11px;color:#5A4F49;margin:0 0 5px}'+
+    '.falta{color:#A32D2D;font-weight:600}'+
+    '.aviso{border:1px solid #E8B4B4;border-left:4px solid #A32D2D;background:#FCEBEB;color:#7A1F1F;border-radius:10px;padding:6px 10px;font-size:12px;font-weight:600;margin:5px 0}'+
+    '.aviso.topo{font-size:13px;font-weight:700;border-width:2px;border-left-width:6px;margin:8px 0 0}'+
+    'table.kv.ext th{width:auto}'+
+    '.rod{margin-top:10px;border-top:1px solid #E9DED7;padding-top:6px;font-size:9.5px;color:#8A7D75}'+
+    '@media screen{.pg{margin-bottom:28px;padding-bottom:20px;border-bottom:2px dashed #D8BEC7}.pg.ult{border-bottom:none}}'+
+    '</style></head><body>'+paginas+
+    '<script>window.onload=function(){ setTimeout(function(){ window.print(); }, 200); };<\/script></body></html>';
+}
+// v284 — gera a ficha de rótulo do orçamento (botão do rodapé do orçamento aberto e do card do Painel do Designer).
+// Cada pré-condição não atendida avisa o motivo e NADA é gerado nem gravado. Os dígitos de requisição são garantidos
+// numa CÓPIA do orçamento (orçamento anterior à v284: mesma ordem dos itens que a tela mostra) — o registro não é alterado aqui.
+function _obPdfDesigner(id){
+  // v284 — sem as tabelas lidas do servidor a ficha sairia errada (pedido "não encontrado", modo de uso e rótulo "não cadastrados"): não gera às cegas
+  if(typeof _sepCarregadaOk!=='undefined'){
+    var _fl=[]; if(!_sepCarregadaOk.orcamentosCrm) _fl.push('orçamentos'); if(!_sepCarregadaOk.orders) _fl.push('pedidos'); if(!_sepCarregadaOk.catalogoNovo) _fl.push('catálogo de produtos'); if(!_sepCarregadaOk.insumos) _fl.push('embalagens');
+    if(_fl.length){ alert('PDF de designer: os dados ainda estão sendo carregados nesta sessão ('+_fl.join(', ')+').\n\nAguarde alguns instantes e clique de novo. Se continuar, recarregue a página (Ctrl+Shift+R).\n\nNada foi gerado.'); return; }
+  }
+  var oReg=(orcamentosCrm||[]).find(function(x){ return x && x.id===id; })||null;
+  var disp=_pdDisponivel(oReg);
+  if(!disp.ok){ alert('PDF de designer'+((oReg&&oReg.num)?(' do orçamento '+oReg.num):'')+': '+disp.motivo+'\n\nNada foi gerado.'); return; }
+  if(!(oReg.itens||[]).length){ alert('PDF de designer do orçamento '+(oReg.num||'')+': o orçamento não tem produtos.\n\nNada foi gerado.'); return; }
+  // v284 — a validade vem da configuração das formas farmacêuticas: sem a leitura confirmada sairia "validade não cadastrada" indevidamente
+  if(!_ffCarregado){ try{ _ffCarregar(); }catch(_e){} alert(_ffErro?('PDF de designer: não foi possível ler a configuração de formas farmacêuticas ('+_ffErro+') — é dela que vem a validade.\n\nVerifique a conexão e clique de novo. Nada foi gerado.'):'PDF de designer: a configuração de formas farmacêuticas ainda está sendo carregada — é dela que vem a validade.\n\nAguarde um instante e clique de novo. Nada foi gerado.'); return; }
+  var o=JSON.parse(JSON.stringify(oReg));
+  _obReqGarantir(o); // dígito da requisição de cada produto (na cópia)
+  var html=_pdDocHtml(o, disp.pedido);
+  var w=window.open('','_blank');
+  if(!w){ alert('O navegador bloqueou a janela do PDF — libere pop-ups para este site.'); return; }
+  w.document.write(html);
+  w.document.close();
+}
 function _obPdfDoc(o){
   var t=_obCalc(o), dg=t.dg, tot=t.tot; // v279 — a mesma conta da tela (produto do catálogo do cliente fica fora dos descontos)
   var end=o.endereco?[o.endereco.rua,o.endereco.numero,o.endereco.comp,o.endereco.bairro,o.endereco.cidade,o.endereco.uf].filter(Boolean).join(', ')+(o.endereco.cep?' · CEP '+o.endereco.cep:''):'';
@@ -41173,6 +41894,23 @@ async function _orcDivgAbrir(){
 }
 // v235 — rótulo do TIPO do documento em fonte única (mesma derivação da célula v226), usado pela coluna e pelo filtro
 function _orcTipoLbl(o){ return o.tipoOpery||({venda:'Venda',venda_mae:'Venda Mãe',venda_filho:'Venda Filho',bonificacao:'Bonificação',embaixador:'Embaixador',amostra:'Amostra',avaria:'Avaria'}[o.tipo]||'Venda'); }
+// v284 — mês do orçamento para as abas de mês: a DATA do orçamento (AAAA-MM); sem data válida, o mês da
+// criação; sem nenhum dos dois, '' (aba "Sem data"). Sempre devolve texto.
+function _orcMesKey(o){
+  const d=String((o&&o.data)||'');
+  if(/^\d{4}-\d{2}/.test(d)) return d.slice(0,7);
+  const ms=parseInt(o&&o.criadoEm,10);
+  if(ms>0){ const x=new Date(ms); if(!isNaN(x.getTime())) return x.getFullYear()+'-'+String(x.getMonth()+1).padStart(2,'0'); }
+  return '';
+}
+function _orcSetMes(m){ window._orcMes=String(m==null?'':m); renderOrcamentosCrm(); }
+function _orcSetAno(a){ // como na Gestão a Vista: ao trocar de ano, abre o último mês que existe nele (na sub-aba ativa)
+  const tab=window._orcTab||'aberto';
+  const base=(orcamentosCrm||[]).filter(o=>tab==='ganho'?o.status==='ganho':(tab==='perdido'?o.status==='perdido':(o.status!=='ganho'&&o.status!=='perdido')));
+  const ms=[...new Set(base.map(_orcMesKey))].filter(m=>(m?m.slice(0,4):'')===String(a||'')).sort();
+  if(ms.length) window._orcMes=ms[ms.length-1];
+  renderOrcamentosCrm();
+}
 function renderOrcamentosCrm(){
   const tbody = document.getElementById('orc-crm-tbody');
   if(!tbody) return;
@@ -41188,17 +41926,7 @@ function renderOrcamentosCrm(){
     if(_dbt){ var _nD=(orcOperyDivg&&(orcOperyDivg.itens||[]).filter(function(x){ return x&&!x.resolvidoEm; }).length)||0; _dbt.style.display=''; _dbt.textContent='⚠ Divergências'+(_nD?' ('+_nD+')':''); } // v239 — visível p/ TODOS que acessam a tela Orçamentos (ordem do dono 24/09; a tela já é restrita a comercial/admin)
   }catch(_e){} // v225 — admin+diretora; contador só das pendências EM ABERTO
 
-  // Populate month filter
-  const mesSelect = document.getElementById('orc-crm-filter-mes');
-  if(mesSelect && mesSelect.options.length <= 1){
-    const meses = [...new Set(orcamentosCrm.map(o=>o.data?o.data.slice(0,7):null).filter(Boolean))].sort().reverse();
-    meses.forEach(m=>{
-      const opt=document.createElement('option'); opt.value=m;
-      const [y,mo]=m.split('-');
-      opt.textContent=['Jan','Fev','Mar','Abr','Mai','Jun','Jul','Ago','Set','Out','Nov','Dez'][+mo-1]+' '+y;
-      mesSelect.appendChild(opt);
-    });
-  }
+  // v284 — o seletor de mês saiu; o mês vem das ABAS DE MÊS (montadas mais abaixo, por sub-aba)
 
   // v235 — filtros por atendente e por tipo do documento (pedido do dono 23/09): opções derivadas dos
   // próprios registros; reconstrói só quando a lista muda e preserva a seleção (some da lista → volta a "Todos")
@@ -41223,7 +41951,6 @@ function renderOrcamentosCrm(){
 
   const search  = (document.getElementById('orc-crm-search')?.value||'').toLowerCase();
   const fTipo   = document.getElementById('orc-crm-filter-tipo')?.value||'';
-  const fMes    = document.getElementById('orc-crm-filter-mes')?.value||'';
   const fAtend  = atSelect?atSelect.value:'';
   const fTipoDoc= tdSelect?tdSelect.value:'';
 
@@ -41238,9 +41965,40 @@ function renderOrcamentosCrm(){
   if(tabsEl) tabsEl.innerHTML=[['aberto','🧾 Orçamentos',abertos.length],['ganho','✅ Vendidos',ganhos.length],['perdido','✕ Perdidos',perdidos.length]]
     .map(t=>'<div class="des-tab'+(tab===t[0]?' active':'')+'" onclick="window._orcTab=\''+t[0]+'\';renderOrcamentosCrm()">'+t[1]+' <span style="font-size:10px;color:var(--text-tertiary)">('+t[2]+')</span></div>').join('');
 
-  let filtered = (tab==='ganho'?ganhos:tab==='perdido'?perdidos:abertos).filter(o=>{
+  // v284 — ABAS DE MÊS (pedido do dono 02/12/2026: "separar os orçamentos, vendidos e perdidos, por abas
+  // de mês, igual em gestão a vista"). Duas linhas — anos e meses do ano escolhido — montadas a partir
+  // dos registros da SUB-ABA ativa. O mês é o da DATA DO ORÇAMENTO nas três sub-abas (o carimbo
+  // "vendido em" dos importados do Opery é a hora da importação do CSV, não a da venda — não serve).
+  // Sem mês escolhido (ou mês que não existe na sub-aba), abre no mês mais recente, como na Gestão.
+  const baseTab = (tab==='ganho'?ganhos:tab==='perdido'?perdidos:abertos);
+  const mesesTab = [...new Set(baseTab.map(_orcMesKey))].sort();
+  if(!mesesTab.length) window._orcMes=null;
+  else if(window._orcMes==null || !mesesTab.includes(window._orcMes)) window._orcMes=mesesTab[mesesTab.length-1];
+  const fMes = window._orcMes;
+  const mesesEl=document.getElementById('orc-crm-meses');
+  if(mesesEl){
+    if(!mesesTab.length){ mesesEl.innerHTML=''; mesesEl.style.display='none'; }
+    else {
+      mesesEl.style.display='';
+      const anoDe=m=>m?m.slice(0,4):'';
+      const anos=[...new Set(mesesTab.map(anoDe))].sort();
+      const anoAtivo=anoDe(fMes);
+      const _hj=new Date(); const mesAtual=_hj.getFullYear()+'-'+String(_hj.getMonth()+1).padStart(2,'0');
+      const anosHtml=anos.map(a=>`<div class="month-tab ${a===anoAtivo?'active':''}" style="font-weight:600" onclick="_orcSetAno('${a}')">${a||'Sem data'}</div>`).join('');
+      const mesesHtml=mesesTab.filter(m=>anoDe(m)===anoAtivo).map(m=>{
+        const regs=baseTab.filter(o=>_orcMesKey(o)===m);
+        const tot=regs.reduce((s,o)=>s+(parseFloat(o.valor)||0),0);
+        const ativo=m===fMes, atual=m===mesAtual;
+        const cor=atual?'background:#B8860B;color:#fff;border-color:#B8860B':''; // mesmo destaque do mês atual da Gestão a Vista
+        const ring=ativo?';box-shadow:0 0 0 2px var(--text-primary);font-weight:700':'';
+        return `<div class="month-tab ${ativo&&!cor?'active':''}" onclick="_orcSetMes('${m}')" style="${cor}${ring}" title="${regs.length} orçamento(s) · ${fmtMoney(tot)}${atual?' · mês atual':''}">${m?MESES_ABREV[parseInt(m.slice(5,7),10)-1]:'Sem data'}</div>`;
+      }).join('');
+      mesesEl.innerHTML=`<div style="display:flex;flex-direction:column;gap:6px;width:100%"><div style="display:flex;flex-wrap:wrap;gap:4px">${anosHtml}</div><div style="display:flex;flex-wrap:wrap;gap:4px">${mesesHtml}</div></div>`;
+    }
+  }
+
+  const _passa = o=>{
     if(fTipo   && o.tipoProduto!==fTipo) return false;
-    if(fMes    && !o.data?.startsWith(fMes)) return false;
     if(fAtend  && (o.responsavel||'').trim()!==fAtend) return false; // v235
     if(fTipoDoc&& _orcTipoLbl(o)!==fTipoDoc) return false;           // v235
     if(search){
@@ -41248,10 +42006,22 @@ function renderOrcamentosCrm(){
       if(!hay.includes(search)) return false;
     }
     return true;
-  }).sort((a,b)=>(b.data||'').localeCompare(a.data||''));
+  };
+  let filtered = baseTab.filter(o=>(fMes==null || _orcMesKey(o)===fMes) && _passa(o)).sort((a,b)=>(b.data||'').localeCompare(a.data||''));
 
   const count = document.getElementById('orc-crm-count');
-  if(count) count.textContent = `${filtered.length} orçamento${filtered.length!==1?'s':''}`;
+  if(count){
+    const _rotMes=m=>m?(MESES_ABREV[parseInt(m.slice(5,7),10)-1]+'/'+m.slice(0,4)):'sem data';
+    let txt=`${filtered.length} orçamento${filtered.length!==1?'s':''}`+(fMes!=null?' em '+_rotMes(fMes):'');
+    count.textContent=txt;
+    // a busca vale para o mês da aba (como na Gestão a Vista); para o que foi digitado não se perder,
+    // mostra em quais OUTROS meses desta sub-aba há resultado — o clique leva para o mês
+    if(search){
+      const outros={}; baseTab.forEach(o=>{ const k=_orcMesKey(o); if(k!==fMes && _passa(o)) outros[k]=(outros[k]||0)+1; });
+      const ks=Object.keys(outros).sort().reverse();
+      if(ks.length) count.innerHTML=escapeHtml(txt)+' · também em: '+ks.map(k=>`<a href="javascript:void(0)" onclick="_orcSetMes('${k}')" style="text-decoration:underline">${_rotMes(k)} (${outros[k]})</a>`).join(' · ');
+    }
+  }
 
   // Summary cards
   const cards = document.getElementById('orc-crm-cards');

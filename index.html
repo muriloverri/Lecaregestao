@@ -1629,7 +1629,7 @@ setTimeout(function(){ var el=document.getElementById('boot-loader'); if(el && !
         <!-- v195 — Seção: RECEBIDOS A MENOS (entrega do fornecedor menor que a compra; decidir recompra) -->
         <div id="sol-sec-menos" style="display:none">
           <div class="panel" style="margin-bottom:12px"><div style="padding:10px 14px;font-size:12px;color:var(--text-secondary)">
-            Itens cuja entrega chegou <b>menor que a quantidade comprada</b>. O recebimento seguiu com a quantidade real (estoque e custo já refletem o que chegou); o rateio por D1 mostra quem ficou descoberto. Decida aqui: <b>↪ Incluir na próxima lista</b> (o faltante vira solicitação pendente dos pedidos descobertos), <b>📦 Incluir no pedido</b> (o fornecedor manda em outro pedido de compra — a conferência daquele pedido completa este recebimento) ou <b>✕ Sem recompra</b>.
+            Itens cuja entrega chegou <b>menor que a quantidade comprada</b>. O recebimento seguiu com a quantidade real (estoque e custo já refletem o que chegou); a distribuição pela <b>data de saída</b> (quem sai antes é atendido primeiro) mostra quem ficou descoberto. O pedido descoberto fica <b>travado até a decisão</b>. Decida aqui: <b>↪ Incluir na próxima lista</b> (o faltante vira solicitação pendente dos pedidos descobertos), <b>📦 Incluir no pedido</b> (o fornecedor manda em outro pedido de compra — a conferência daquele pedido completa este recebimento; o pedido aguarda essa chegada), <b>⇄ Substituir</b> (só embalagens: outra embalagem do catálogo, em estoque ou a comprar) ou <b>✕ Sem recompra</b>.
           </div></div>
           <div id="sol-menos-list"></div>
         </div>
@@ -5686,7 +5686,7 @@ function _saveAndConfirm(timeoutMs){
 }
 
 // ════════════════ v77 — PORTÃO DE VERSÃO (impede aba/versão antiga de salvar) ════════════════
-var APP_VERSION = 'v284';
+var APP_VERSION = 'v287';
 var _versionBlocked = false;
 function _verNum(v){ var m=/(\d+)/.exec(String(v||'')); return m?parseInt(m[1]):0; }
 async function _checkVersionGate(){
@@ -7269,10 +7269,15 @@ function _rmFaltMap(){
   try{
     (listasCompra||[]).forEach(function(l){ (l.itens||[]).forEach(function(it){
       var f=it.compra&&it.compra.recebFaltante;
-      if(!f || it.compra.recebFaltanteRes) return;
+      if(!f) return;
+      var _rFM=it.compra.recebFaltanteRes, _decFM=_rmDecidido(it.compra);
+      var _agFM=(_decFM && _rFM.acao==='incluir_pc') ? (_rFM.pcNumero||'outro pedido de compra') : null; // v287 — aguardando chegada: o pedido segue travado
+      if(_decFM && !_agFM) return;
       if(_rmSoDifNota(it.compra)) return; // v269 — físico completo: diferença só de nota, sem alerta
       (f.aloc||[]).forEach(function(a){
-        (m[String(a.orderId)]=m[String(a.orderId)]||[]).push({nome:it.nome||'', codigo:it.codigo||'', qtd:parseFloat(a.qtd)||0, un:it.unidade||'', tipo:l.tipo});
+        if(!a || !((parseFloat(a.qtd)||0)>0.0001)) return; // quinhão já coberto (chegou) não alerta
+        if(_agFM && _lcJaSaiu(a.orderId)) return; // aviso NOVO (aguardando chegada) não vai para pedido que já saiu; o aviso antigo (sem decisão) fica como era
+        (m[String(a.orderId)]=m[String(a.orderId)]||[]).push({nome:it.nome||'', codigo:it.codigo||'', qtd:parseFloat(a.qtd)||0, un:it.unidade||'', tipo:l.tipo, aguarda:_agFM});
       });
     }); });
   }catch(_e){}
@@ -7313,7 +7318,7 @@ function _getAlertsCalc(order){
   try{
     (_rmFaltMap()[String(order.id)]||[]).forEach(f=>{
       list.push({level:'warn', setor:'compras',
-        desc:'Recebido a MENOS: '+(f.codigo?f.codigo+' ':'')+f.nome+' — faltaram '+f.qtd.toLocaleString('pt-BR')+' '+f.un+' (decidir em Solicitação de Compra › Recebidos a menos)',
+        desc:'Recebido a MENOS: '+(f.codigo?f.codigo+' ':'')+f.nome+' — faltaram '+f.qtd.toLocaleString('pt-BR')+' '+f.un+(f.aguarda?' (aguardando a chegada no '+f.aguarda+')':' (decidir em Solicitação de Compra › Recebidos a menos)'),
         limitDay:(f.tipo==='ativo'?5:4), dlDate:deadlineDate(order.d1, f.tipo==='ativo'?5:4), currentStatus:order.statuses['compras']});
     });
   }catch(_e){}
@@ -8747,6 +8752,7 @@ function openStatusModal(oid,setor){
         var _se9=_ladoComprasEstado(o,'embalagem');
         if(!_se9.definido){ locked=true; lockReason='Solicite a embalagem OU marque "Não necessário" (menu Solicitação de Compra)'; }
         else if(!_se9.recebidoOk){ locked=true; lockReason='Embalagem solicitada ainda não recebida'; }
+        else if(_se9.menosOk===false){ locked=true; lockReason='Embalagem recebida a menos — decidir em Solicitação de Compra › Recebidos a menos'; } // v287
       }catch(_e){}
     }
     // v168 — caso 102741 (21/07, regra do dono): embalagem "não necessário" CARIMBA 'Solicitado
@@ -8984,9 +8990,9 @@ function confirmStatus(){
       alert('🚫 "Separação completa" bloqueada: o lado EMBALAGEM deste pedido não está definido.\n\nNo menu Solicitação de Compra, SOLICITE a embalagem OU marque "Não necessário".');
       return;
     }
-    if(!_cse.recebidoOk){
+    if(!_cse.recebidoOk || _cse.menosOk===false){ // v287 — entrega a menos com este pedido descoberto também barra
       var _pe9=[]; try{ _pe9=_ladoComprasPendentes(o,'embalagem'); }catch(_e){}
-      alert('🚫 "Separação completa" bloqueada: há embalagem solicitada ainda não recebida.'+(_pe9.length?'\n\nPendentes:\n'+_pe9.slice(0,10).join('\n')+(_pe9.length>10?'\n… e mais '+(_pe9.length-10)+' item(ns)':''):'')+'\n\nLibera com o RECEBIMENTO da compra, ou resolvendo o item no "Não comprar" (Ajustado / Tinha estoque / Trocar embalagem com estoque).');
+      alert('🚫 "Separação completa" bloqueada: '+(_cse.recebidoOk?'há embalagem RECEBIDA A MENOS com este pedido descoberto.':'há embalagem solicitada ainda não recebida.')+(_pe9.length?'\n\nPendentes:\n'+_pe9.slice(0,10).join('\n')+(_pe9.length>10?'\n… e mais '+(_pe9.length-10)+' item(ns)':''):'')+(_cse.recebidoOk?'\n\nLibera com a DECISÃO em Solicitação de Compra › Recebidos a menos (recompra, substituição, sem recompra) ou com a chegada do faltante.':'\n\nLibera com o RECEBIMENTO da compra, ou resolvendo o item no "Não comprar" (Ajustado / Tinha estoque / Trocar embalagem com estoque).'));
       return;
     }
   }
@@ -8998,15 +9004,16 @@ function confirmStatus(){
       alert('🚫 "Produto entregue" exige os DOIS lados definidos.\n\nCada lado (ATIVOS e EMBALAGEM) precisa ter solicitação de compra OU estar marcado "Não necessário" no menu Solicitação de Compra.\n\nAtivos: '+(_cla.definido?'ok':'SEM definição')+' · Embalagem: '+(_cle.definido?'ok':'SEM definição'));
       return;
     }
-    if(!(_cla.recebidoOk && _cle.recebidoOk)){
+    var _okA9=_cla.recebidoOk && _cla.menosOk!==false, _okE9=_cle.recebidoOk && _cle.menosOk!==false; // v287 — entrega a menos com este pedido descoberto também barra
+    if(!(_okA9 && _okE9)){
       // v200 — pedido do dono 07/08: a mensagem lista ITEM A ITEM o que está pendente e em que pé
       var _det='';
       try{
         var _cap=function(arr){ return arr.slice(0,10).join('\n')+(arr.length>10?'\n… e mais '+(arr.length-10)+' item(ns)':''); };
-        if(!_cla.recebidoOk){ var _pa=_ladoComprasPendentes(o,'ativo'); if(_pa.length) _det+='\n\nATIVOS pendentes:\n'+_cap(_pa); }
-        if(!_cle.recebidoOk){ var _pe2=_ladoComprasPendentes(o,'embalagem'); if(_pe2.length) _det+='\n\nEMBALAGEM pendente:\n'+_cap(_pe2); }
+        if(!_okA9){ var _pa=_ladoComprasPendentes(o,'ativo'); if(_pa.length) _det+='\n\nATIVOS pendentes:\n'+_cap(_pa); }
+        if(!_okE9){ var _pe2=_ladoComprasPendentes(o,'embalagem'); if(_pe2.length) _det+='\n\nEMBALAGEM pendente:\n'+_cap(_pe2); }
       }catch(_e){}
-      alert('🚫 "Produto entregue" só quando TUDO estiver recebido nos dois lados (ou marcado "Não necessário").\n\nAtivos: '+(_cla.recebidoOk?'ok':'pendente')+' · Embalagem: '+(_cle.recebidoOk?'ok':'pendente')+_det+'\n\nConfira a sub-aba Gestão de Pedidos na Solicitação de Compra.');
+      alert('🚫 "Produto entregue" só quando TUDO estiver recebido nos dois lados (ou marcado "Não necessário").\n\nAtivos: '+(_okA9?'ok':'pendente')+' · Embalagem: '+(_okE9?'ok':'pendente')+_det+'\n\nConfira a sub-aba Gestão de Pedidos na Solicitação de Compra.');
       return;
     }
   }
@@ -16124,7 +16131,7 @@ function _rmBaseFaltante(it, qtdConciliada){ var c=it&&it.compra; return _rmTemF
 function _rmPendentes(){
   var out=[];
   (listasCompra||[]).forEach(function(l){ (l.itens||[]).forEach(function(it){
-    if(it.compra && it.compra.recebFaltante && !_rmSoDifNota(it.compra)) out.push({l:l, it:it, res:it.compra.recebFaltanteRes||null}); // v269 — só diferença de nota fica fora
+    if(it.compra && it.compra.recebFaltante && !_rmSoDifNota(it.compra)) out.push({l:l, it:it, res:(_rmDecidido(it.compra)?it.compra.recebFaltanteRes:null)}); // v269 — só diferença de nota fica fora
   }); });
   return out;
 }
@@ -16157,20 +16164,24 @@ function renderSolMenos(){
     var un=it.unidade||'';
     var vinc=(f.aloc||[]).map(function(a){
       return '<div style="white-space:nowrap">📋 Pedido <b>'+escapeHtml(a.orderNum||'—')+'</b>: faltam '+(parseFloat(a.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(un)+'</div>';
-    }).join('')+((f.estoqueQtd>0)?'<div style="white-space:nowrap;color:var(--text-secondary)">📦 Estoque: '+f.estoqueQtd.toLocaleString('pt-BR')+' '+escapeHtml(un)+' <span style="font-size:10px;color:var(--text-tertiary)">(sem vínculo com pedido — só registro)</span></div>':'');
+    }).join('')+((f.estoqueQtd>0)?'<div style="white-space:nowrap;color:var(--text-secondary)">📦 Estoque: '+f.estoqueQtd.toLocaleString('pt-BR')+' '+escapeHtml(un)+' <span style="font-size:10px;color:var(--text-tertiary)">'+((Array.isArray(f.saiu)&&f.saiu.length)?'(inclui '+f.saiu.map(function(z){ return (parseFloat(z&&z.qtd)||0).toLocaleString('pt-BR')+' do pedido '+escapeHtml(String((z&&z.orderNum)||'—')); }).join(', ')+', já enviado — reposição de estoque)':'(sem vínculo com pedido — só registro)')+'</span></div>':'');
+    vinc+=_rmHistRotulo(c, un); // v287 — decisão trocada continua visível
     var acoes;
     if(comAcoes){
       acoes='<button class="btn-primary" onclick="_rmIncluirProxima(\''+l.id+'\',\''+escapeHtml(String(it.itemId||''))+'\')" title="O faltante dos pedidos descobertos vira solicitação pendente e entra na próxima lista de compra (ou num Complementar)" style="font-size:11px;padding:4px 10px;white-space:nowrap">↪ Incluir na próxima lista</button> '+
             '<button onclick="_rmIncluirNoPc(\''+l.id+'\',\''+escapeHtml(String(it.itemId||''))+'\')" title="O fornecedor vai mandar o faltante na entrega de OUTRO pedido de compra (aberto ou fechado): anexa a ele — na conferência de recebimento daquele pedido a chegada confirma e completa este recebimento" style="font-size:11px;padding:4px 10px;white-space:nowrap">📦 Incluir no pedido</button> '+ // v257
+            (l.tipo==='embalagem'?'<button onclick="_rmSubstituir(\''+l.id+'\',\''+escapeHtml(String(it.itemId||''))+'\')" title="Usar OUTRA embalagem do catálogo para os pedidos descobertos: em estoque (libera o pedido) ou a comprar (o pedido aguarda a substituta)" style="font-size:11px;padding:4px 10px;white-space:nowrap">⇄ Substituir</button> ':'')+ // v287
             '<button onclick="_rmSemRecompra(\''+l.id+'\',\''+escapeHtml(String(it.itemId||''))+'\')" title="O faltante não gera compra nova: escolher entre Resolvido (não será recomprado) ou Recebido o restante (o fornecedor entregou o que faltava sem pedido novo)" style="font-size:11px;padding:4px 10px;white-space:nowrap">✕ Sem recompra</button>'; // v264 — abre a escolha
     } else {
       var r=x.res;
-      acoes = r.acao==='recompra'
+      acoes = _rmEhSub(r) ? _rmSubRotulo(r, un) // v287 — substituição (gravada como sem_recompra/recompra + sub)
+        : r.acao==='recompra'
         ? '<span style="font-size:11px;color:var(--st-ok-tx);font-weight:600">↪ re-solicitado</span><br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml(r.por||'')+' · '+(r.em?fmtDate(_gstDataDe(r.em)):'')+'</span>'
         : r.acao==='incluir_pc' // v257 — faltante anexado a outro pedido de compra
         ? '<span style="font-size:11px;color:var(--st-inf-tx);font-weight:600">📦 aguarda no '+escapeHtml(r.pcNumero||'PC')+'</span>'+
           ((r.chegadas||[]).length?'<br><span style="font-size:10px;color:var(--st-ok-tx);font-weight:600">✔ chegou '+((r.chegadas||[]).reduce(function(a2,x2){ return a2+(parseFloat(x2.qtd)||0); },0)).toLocaleString('pt-BR')+' '+escapeHtml(un)+'</span>':'')+
           '<br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml(r.por||'')+' · '+(r.em?fmtDate(_gstDataDe(r.em)):'')+'</span>'
+        +_rmBtnTrocar(l, it) // v287 — anexo que não trouxe a mercadoria: volta a pedir decisão
         : r.acao==='restante_recebido' // v264 — fornecedor entregou o que faltava, sem PC novo
         ? '<span style="font-size:11px;color:var(--st-ok-tx);font-weight:600">📦 restante recebido</span><br><span style="font-size:10px;color:var(--text-tertiary)">recebimento completo na qtd original</span><br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml(r.por||'')+' · '+(r.em?fmtDate(_gstDataDe(r.em)):'')+'</span>'
         : '<span style="font-size:11px;color:var(--text-secondary);font-weight:600">✕ sem recompra</span>'+(r.motivo?'<br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml(r.motivo)+'</span>':'')+'<br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml(r.por||'')+' · '+(r.em?fmtDate(_gstDataDe(r.em)):'')+'</span>';
@@ -16186,10 +16197,19 @@ function renderSolMenos(){
       '<td style="'+td+'">'+vinc+'</td>'+
       '<td style="'+td+';text-align:right;white-space:nowrap">'+acoes+'</td></tr>';
   };
-  var head='<thead><tr><th style="'+th+'">Item</th><th style="'+th+';text-align:right">Comprado</th><th style="'+th+';text-align:right">Recebido</th><th style="'+th+';text-align:right">Faltante</th><th style="'+th+'">Quem ficou descoberto (rateio por D1)</th><th style="'+th+';text-align:right"></th></tr></thead>';
+  var head='<thead><tr><th style="'+th+'">Item</th><th style="'+th+';text-align:right">Comprado</th><th style="'+th+';text-align:right">Recebido</th><th style="'+th+';text-align:right">Faltante</th><th style="'+th+'">Quem ficou descoberto (por data de saída)</th><th style="'+th+';text-align:right"></th></tr></thead>';
   var h='';
   if(!pend.length) h+='<div class="empty" style="padding:24px">Nenhum item aguardando decisão. Quando uma entrega chegar menor que a compra, ela aparece aqui.</div>';
   else h+='<div class="panel" style="padding:0"><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:860px">'+head+'<tbody>'+pend.map(function(x){ return linha(x,true); }).join('')+'</tbody></table></div></div>';
+  // v287 — faltante anexado a outro pedido de compra que ainda NÃO chegou: bloco próprio, fora do corte dos 60
+  // resolvidos (o pedido está travado esperando e é aqui que mora o "Trocar decisão")
+  var aguard=feitos.filter(function(x){ return x.res && x.res.acao==='incluir_pc' && (((x.it.compra||{}).recebFaltante||{}).aloc||[]).some(function(a){ return a && (parseFloat(a.qtd)||0)>0; }); });
+  if(aguard.length){
+    feitos=feitos.filter(function(x){ return aguard.indexOf(x)<0; });
+    h+='<div style="margin:16px 0 6px;font-size:12px;font-weight:600;color:var(--text-secondary)">Aguardando chegada em outro pedido de compra ('+aguard.length+') — o pedido descoberto fica travado até a chegada</div>'+
+       '<div class="panel" style="padding:0"><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:860px">'+head+'<tbody>'+
+       aguard.sort(function(a,b){ return ((a.res&&a.res.em)||0)-((b.res&&b.res.em)||0); }).map(function(x){ return linha(x,false); }).join('')+'</tbody></table></div></div>';
+  }
   if(feitos.length){
     h+='<div style="margin:16px 0 6px;font-size:12px;font-weight:600;color:var(--text-secondary)">Resolvidos ('+feitos.length+')</div>'+
        '<div class="panel" style="padding:0"><div style="overflow-x:auto"><table style="width:100%;border-collapse:collapse;min-width:860px">'+head+'<tbody>'+
@@ -16210,18 +16230,23 @@ function _rmIncluirProxima(listaId, itemId){
   var b=_rmItemBusca(listaId, itemId); if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); return; }
   var l=b.l, it=b.it, c=it.compra, f=c&&c.recebFaltante;
   if(!f){ alert('Este item não tem faltante registrado.'); return; }
-  if(c.recebFaltanteRes){ renderSolMenos(); return; }
+  if(_rmDecidido(c)){ renderSolMenos(); return; }
   var aloc=(f.aloc||[]).filter(function(a){ return (parseFloat(a.qtd)||0)>0; });
   if(!aloc.length){ alert('O faltante deste item é só de ESTOQUE (sem pedido descoberto).\nSe quiser recomprar para estoque, use "＋ Solicitar compra avulsa" na aba do tipo — aqui registre "Sem recompra".'); return; }
+  // v287 — (2ª revisão independente 03/12) pedido que JÁ SAIU não é re-solicitado (regra v131: quem já saiu não
+  // solicita compra): fica fora da recompra, com aviso. Se TODOS já saíram, não há o que recomprar por pedido.
+  var _saiuRm=aloc.filter(function(a){ return _lcJaSaiu(a.orderId); });
+  if(_saiuRm.length===aloc.length){ alert('Os pedidos descobertos deste item já foram enviados — não há pedido em aberto para receber a recompra.\nRegistre "Sem recompra" (para repor o estoque, use "＋ Solicitar compra avulsa").'); return; }
   var un=it.unidade||'';
   if(!confirm('↪ INCLUIR NA PRÓXIMA LISTA\n\n'+(it.codigo?it.codigo+' — ':'')+(it.nome||'')+'\n\n'+
-    aloc.map(function(a){ return '  • Pedido '+(a.orderNum||'—')+': '+(parseFloat(a.qtd)||0).toLocaleString('pt-BR')+' '+un; }).join('\n')+
+    aloc.map(function(a){ return '  • Pedido '+(a.orderNum||'—')+': '+(parseFloat(a.qtd)||0).toLocaleString('pt-BR')+' '+un+(_saiuRm.indexOf(a)>=0?'  — JÁ ENVIADO: NÃO entra na recompra':''); }).join('\n')+
     ((f.estoqueQtd>0)?'\n  (parte de estoque — '+f.estoqueQtd.toLocaleString('pt-BR')+' '+un+' — NÃO entra: recompra de estoque é decisão à parte, via compra avulsa)':'')+
     '\n\nO faltante vira solicitação PENDENTE desses pedidos e entra na próxima lista de compra. Confirmar?')) return;
   var now=Date.now(), solicIds=[], _blqRm=[];
   aloc.forEach(function(og,oi){
     // v248 — ativo de pedido produzido+enviado completo não é re-solicitado preso ao pedido (ordem do dono 13/10)
     if(l.tipo==='ativo' && _solAtivoBloqueado(og.orderId)){ _blqRm.push(og.orderNum||String(og.orderId)); return; }
+    if(_saiuRm.indexOf(og)>=0){ _blqRm.push(og.orderNum||String(og.orderId)); return; } // v287 — pedido já enviado
     var alvo=(solicitacoesCompra||[]).find(function(s){ return s && String(s.orderId)===String(og.orderId) && s.tipo===l.tipo && s.status==='solicitado'; });
     if(!alvo){
       var ehPseudoOg=_solEhPseudo(og.orderId);
@@ -16230,9 +16255,10 @@ function _rmIncluirProxima(listaId, itemId){
       alvo={ id:'solc'+now+'rm'+oi, orderId:og.orderId, orderNum:ehPseudoOg?_piOg.num:((o&&o.num)||og.orderNum||''), cliente:ehPseudoOg?_piOg.cliente:((o&&o.cliente)||''), tipo:l.tipo, itens:[], status:'solicitado', listaId:null, criadoPor:(currentUser&&currentUser.name)||'', criadoEm:now, atualizadoEm:now };
       solicitacoesCompra.push(alvo);
     }
-    var ex=(alvo.itens||[]).find(function(x){ return x.itemId===it.itemId; });
+    var _idB=_lcItemIdBase(it); // v286 — linha-irmã re-solicita o INSUMO de origem
+    var ex=(alvo.itens||[]).find(function(x){ return String(x.itemId)===String(_idB); });
     if(ex) ex.qtd=(parseFloat(ex.qtd)||0)+(parseFloat(og.qtd)||0);
-    else alvo.itens.push({ itemId:it.itemId, codigo:it.codigo, nome:it.nome, qtd:(parseFloat(og.qtd)||0), unidade:un||'UN' });
+    else alvo.itens.push({ itemId:_idB, codigo:it.codigo, nome:_lcNomeBase(l,it), qtd:(parseFloat(og.qtd)||0), unidade:un||'UN' });
     alvo.atualizadoEm=now;
     solicIds.push(alvo.id);
     if(l.tipo==='embalagem') _autoEstoqueSolicitadoPorOrderId(og.orderId,'faltante do recebimento devolvido à próxima lista'); // v233
@@ -16246,6 +16272,220 @@ function _rmIncluirProxima(listaId, itemId){
   alert('✓ Faltante re-solicitado para '+(aloc.length-_blqRm.length)+' pedido(s) — entra na próxima lista de compra de '+(l.tipo==='ativo'?'ativos':'embalagens')+'.'
     +(_blqRm.length?'\n\n⛔ NÃO re-solicitado p/ '+_blqRm.length+' pedido(s) já produzido(s) e enviado(s) ('+_blqRm.join(', ')+') — se precisar do insumo, use compra AVULSA p/ estoque.':''));
 }
+// ══ v287 — SUBSTITUIR (ordem do dono 03/12: "recebi zero ou a menos, tem que decidir o que fazer: se
+// entra para recompra, se substitui, se não vai precisar") ═══════════════════════════════════════════
+// Mesma mecânica da troca de embalagem do "Não comprar" (v232), aplicada ao FALTANTE dos pedidos
+// descobertos — SÓ embalagens (decisão 2a). Quem decide informa a quantidade da substituta por pedido
+// (decisão 2b: escolhe na hora; vem preenchida com a quantidade INTEIRA do pedido neste item, porque
+// pedido com dois modelos de frasco é exceção) e diz se ela está em estoque (libera o pedido) ou se
+// precisa ser comprada (entra solicitação da substituta — o pedido passa a ser segurado por ela).
+// Como na troca v232, o registro é de Compras: não altera o cadastro do produto no pedido nem o rótulo.
+var _rmSubCtx=null;
+function _rmSubRotuloCurto(r){ return '⇄ substituída'+((r&&r.modo==='estoque')?' (tinha estoque)':' (substituta solicitada)'); }
+function _rmSubRotulo(r, un){
+  var s=(r&&r.sub)||{};
+  return '<span style="font-size:11px;color:var(--st-inf-tx);font-weight:600">'+_rmSubRotuloCurto(r)+'</span>'+
+    '<br><span style="font-size:10px;color:var(--text-secondary)">por '+escapeHtml((s.codigo?s.codigo+' — ':'')+(s.nome||''))+'</span>'+
+    (((r&&r.qtds)||[]).length?'<br><span style="font-size:10px;color:var(--text-tertiary)">'+r.qtds.map(function(q){ return 'Pedido '+escapeHtml(String(q.orderNum||'—'))+': '+(parseFloat(q.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(un||''); }).join(' · ')+'</span>':'')+
+    (((r&&r.fora)||[]).length?'<br><span style="font-size:10px;color:var(--text-tertiary)">fora: '+r.fora.map(function(q){ return 'Pedido '+escapeHtml(String(q.orderNum||'—'))+' ('+escapeHtml(q.motivo||'')+')'; }).join(' · ')+'</span>':'')+
+    ((r&&r.motivo)?'<br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml(r.motivo)+'</span>':'')+
+    '<br><span style="font-size:10px;color:var(--text-tertiary)">'+escapeHtml((r&&r.por)||'')+' · '+((r&&r.em)?fmtDate(_gstDataDe(r.em)):'')+'</span>';
+}
+// motivo pelo qual um pedido descoberto NÃO recebe substituta (null = pedido em aberto, recebe)
+function _rmSubForaMotivo(orderId){
+  if(_solEhPseudo(orderId)) return 'estoque';
+  var o=(orders||[]).find(function(x){ return String(x.id)===String(orderId); });
+  if(!o) return 'pedido não existe mais';
+  if(typeof _expSaiu==='function' && _expSaiu(o)) return 'pedido já enviado';
+  return null;
+}
+// histórico das decisões trocadas (o anexo desfeito continua visível na linha, com o que chegou por ele)
+function _rmHistRotulo(c, un){
+  var hs=(c&&Array.isArray(c.recebFaltanteResHist))?c.recebFaltanteResHist:[];
+  return hs.map(function(h){
+    var cheg=((h&&h.chegadas)||[]).reduce(function(s,x){ return s+(parseFloat(x&&x.qtd)||0); },0);
+    return '<div style="font-size:10px;color:var(--text-tertiary);white-space:nowrap">decisão anterior: aguardava no '+escapeHtml((h&&h.pcNumero)||'pedido de compra')+(cheg>0?' (chegaram '+cheg.toLocaleString('pt-BR')+' '+escapeHtml(un||'')+')':'')+' — trocada por '+escapeHtml((h&&h.trocadaPor)||'')+((h&&h.trocadaEm)?' em '+fmtDate(_gstDataDe(h.trocadaEm)):'')+'</div>';
+  }).join('');
+}
+function _rmSubstituir(listaId, itemId){
+  var b=_rmItemBusca(listaId, itemId); if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); return; }
+  var l=b.l, it=b.it, c=it.compra, f=c&&c.recebFaltante;
+  if(!f){ alert('Este item não tem faltante registrado.'); return; }
+  if(_rmDecidido(c)){ renderSolMenos(); return; }
+  if(l.tipo!=='embalagem'){ alert('A substituição vale somente para embalagens.'); return; }
+  var aloc=(f.aloc||[]).filter(function(a){ return a && (parseFloat(a.qtd)||0)>0; });
+  if(!aloc.length){ alert('O faltante deste item é só de ESTOQUE (sem pedido descoberto) — não há pedido para receber a substituta.\nRegistre "Sem recompra".'); return; }
+  var un=it.unidade||'';
+  // (revisão) só pedido EM ABERTO recebe substituta: o que já saiu ou não existe mais não precisa do
+  // frasco — fica registrado na decisão, sem solicitação presa a ele
+  var _div=_lcEhDividida(l, it), peds=[], foraP=[];
+  aloc.forEach(function(a){
+    var falt=parseFloat(a.qtd)||0, mot=_rmSubForaMotivo(a.orderId);
+    if(mot){ foraP.push({ orderId:a.orderId, orderNum:a.orderNum||'', qtd:falt, motivo:mot }); return; }
+    var qO=0; (it.origem||[]).forEach(function(og){ if(og && String(og.orderId)===String(a.orderId)) qO+=(parseFloat(og.qtd)||0); });
+    // parte de compra dividida guarda a origem INTEIRA do item: a sugestão é só o que faltou nesta parte
+    peds.push({ orderId:a.orderId, orderNum:a.orderNum||'', falt:falt, sug:+(_div?falt:Math.max(qO, falt)).toFixed(4) });
+  });
+  if(!peds.length){ alert('Os pedidos descobertos deste item já foram enviados (ou não existem mais) — não há pedido em aberto para receber a substituta.\nRegistre "Sem recompra".'); return; }
+  _rmSubCtx={ listaId:listaId, itemId:itemId, peds:peds };
+  var ov=document.getElementById('rm-sub-overlay');
+  if(!ov){ ov=document.createElement('div'); ov.id='rm-sub-overlay'; ov.className='overlay'; ov.style.zIndex='480'; document.body.appendChild(ov); }
+  var tdS='padding:5px 8px;border-bottom:.5px solid var(--border);font-size:12px';
+  ov.innerHTML='<div class="modal" style="width:600px;max-width:94vw">'+
+    '<h2 style="font-size:16px;margin:0 0 4px">⇄ Substituir embalagem</h2>'+
+    '<div style="font-size:12.5px;margin-bottom:4px"><b>'+(it.codigo?escapeHtml(it.codigo)+' — ':'')+escapeHtml(it.nome||'')+'</b> · faltante de <b>'+(parseFloat(f.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(un)+'</b></div>'+
+    '<div style="font-size:11.5px;color:var(--text-secondary);margin-bottom:10px">Usar OUTRA embalagem do catálogo no lugar desta, para os pedidos que ficaram descobertos. O registro é de Compras: não altera o cadastro do produto no pedido nem o rótulo.</div>'+
+    '<div class="form-group" style="margin-bottom:10px"><label>Embalagem substituta *</label>'+
+      '<input type="text" id="rm-sub-item" list="rm-sub-dl" placeholder="Digite o código ou o nome da embalagem..." style="width:100%;font-size:12px"><datalist id="rm-sub-dl">'+
+      (insumos||[]).filter(function(x){ return x && x.tipo==='embalagem'; }).slice(0,1500).map(function(x){ return '<option value="'+escapeHtml((x.codigo?x.codigo+' — ':'')+(x.nome||''))+'">'; }).join('')+
+      '</datalist></div>'+
+    '<table style="width:100%;border-collapse:collapse;margin-bottom:4px"><thead><tr>'+
+      '<th style="'+tdS+';text-align:left;font-weight:600;color:var(--text-secondary)">Pedido</th>'+
+      '<th style="'+tdS+';text-align:right;font-weight:600;color:var(--text-secondary)">Faltam</th>'+
+      '<th style="'+tdS+';text-align:right;font-weight:600;color:var(--text-secondary)">Quantidade da substituta *</th></tr></thead><tbody>'+
+      peds.map(function(p,i){
+        return '<tr><td style="'+tdS+'">Pedido <b>'+escapeHtml(String(p.orderNum||'—'))+'</b></td>'+
+          '<td style="'+tdS+';text-align:right;white-space:nowrap">'+p.falt.toLocaleString('pt-BR')+' '+escapeHtml(un)+'</td>'+
+          '<td style="'+tdS+';text-align:right"><input type="number" id="rm-sub-q-'+i+'" min="0" step="any" value="'+p.sug+'" style="width:110px;font-size:12px;text-align:right"></td></tr>';
+      }).join('')+'</tbody></table>'+
+    (foraP.length?'<div style="font-size:10.5px;color:var(--text-secondary);margin-bottom:4px">Fora da substituição: '+foraP.map(function(x){ return 'Pedido '+escapeHtml(String(x.orderNum||'—'))+' ('+escapeHtml(x.motivo)+')'; }).join(' · ')+'.</div>':'')+
+    '<div style="font-size:10.5px;color:var(--text-tertiary);margin-bottom:10px">'+(_div?'A quantidade vem preenchida com o que faltou nesta parte da compra.':'A quantidade vem preenchida com o total do pedido neste item (troca da embalagem inteira; as unidades que chegaram ficam no estoque). Para trocar só o que faltou, informe a quantidade da coluna "Faltam".')+'</div>'+
+    '<div style="border:.5px solid var(--border);border-radius:8px;padding:10px;margin-bottom:10px">'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;margin-bottom:6px;cursor:pointer"><input type="radio" name="rm-sub-modo" value="estoque" style="width:auto;margin-top:2px">'+
+        '<span><b style="font-size:12.5px">Tem estoque</b><br><span style="font-size:11px;color:var(--text-secondary)">A substituta já está em estoque — o pedido é liberado na hora.</span></span></label>'+
+      '<label style="display:flex;gap:8px;align-items:flex-start;cursor:pointer"><input type="radio" name="rm-sub-modo" value="solicitar" style="width:auto;margin-top:2px">'+
+        '<span><b style="font-size:12.5px">Solicitar compra</b><br><span style="font-size:11px;color:var(--text-secondary)">A substituta entra na fila de solicitações, na quantidade informada — o pedido fica aguardando a chegada dela.</span></span></label>'+
+    '</div>'+
+    '<div class="form-group" style="margin-bottom:10px"><label>Observação (opcional)</label><input type="text" id="rm-sub-motivo" style="width:100%;font-size:12px;padding:5px 8px"></div>'+
+    '<div class="modal-footer"><button onclick="document.getElementById(\'rm-sub-overlay\').classList.remove(\'open\')">Cancelar</button><button class="btn-primary" onclick="_rmSubstituirConfirmar()">Confirmar substituição</button></div>'+
+  '</div>';
+  ov.classList.add('open');
+}
+function _rmSubstituirConfirmar(){
+  if(!_rmSubCtx) return;
+  var ov=document.getElementById('rm-sub-overlay');
+  var fecha=function(){ if(ov) ov.classList.remove('open'); _rmSubCtx=null; };
+  var b=_rmItemBusca(_rmSubCtx.listaId, _rmSubCtx.itemId);
+  if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); fecha(); return; }
+  var l=b.l, it=b.it, c=it.compra, f=c&&c.recebFaltante;
+  if(!f || _rmDecidido(c)){ fecha(); renderSolMenos(); return; } // decidido em outra tela
+  if(l.tipo!=='embalagem'){ fecha(); return; }
+  var elI=document.getElementById('rm-sub-item');
+  var nv=_ncTrocaResolver(elI?elI.value:'');
+  if(!nv){ alert('Escolha a embalagem substituta DA LISTA (código ou nome exato do catálogo).'); return; }
+  if(String(nv.id)===String(it.itemId) || String(nv.id)===String(_lcItemIdBase(it))){ alert('A substituta é a MESMA embalagem deste item — escolha outra.'); return; }
+  var elM=document.querySelector('input[name="rm-sub-modo"]:checked');
+  var modo=elM?elM.value:null;
+  if(modo!=='estoque' && modo!=='solicitar'){ alert('Diga o que fazer com a substituta: "Tem estoque" ou "Solicitar compra".'); return; }
+  var un=it.unidade||'', linhas=[], erro='', abaixo=[], acima=[];
+  (_rmSubCtx.peds||[]).forEach(function(p,i){
+    var cur=_recebMenosQtdPedido(c, p.orderId);
+    if(!(cur>0)){ erro=erro||('O pedido '+(p.orderNum||'')+' não está mais descoberto (a situação mudou em outra tela). Feche e abra de novo.'); return; }
+    if(_rmSubForaMotivo(p.orderId)){ erro=erro||('O pedido '+(p.orderNum||'')+' saiu ou foi excluído enquanto a janela estava aberta. Feche e abra de novo.'); return; }
+    var elQ=document.getElementById('rm-sub-q-'+i);
+    var v=parseFloat(String(elQ?elQ.value:'').replace(',','.'));
+    v=isFinite(v)?+v.toFixed(4):NaN; // (revisão) arredonda ANTES de validar: 0,00001 não vira solicitação com quantidade zero
+    if(!(v>0)){ erro=erro||('Informe a quantidade da substituta para o pedido '+(p.orderNum||'')+' (maior que zero).'); return; }
+    if(v<cur-0.0001) abaixo.push('  • Pedido '+(p.orderNum||'—')+': faltam '+cur.toLocaleString('pt-BR')+' '+un+' e a substituta cobre '+v.toLocaleString('pt-BR'));
+    if(v>3*Math.max(parseFloat(p.sug)||0, cur)) acima.push('  • Pedido '+(p.orderNum||'—')+': '+v.toLocaleString('pt-BR')+' (o total do pedido neste item é '+(parseFloat(p.sug)||cur).toLocaleString('pt-BR')+')');
+    linhas.push({ orderId:p.orderId, orderNum:p.orderNum||'', qtd:v, faltava:cur });
+  });
+  if(erro){ alert(erro); return; }
+  // pedidos descobertos que não estão nas linhas: só podem ser os que já saíram / não existem mais
+  var foraD=[], mudou=false;
+  (f.aloc||[]).forEach(function(a){
+    if(!a || !((parseFloat(a.qtd)||0)>0) || linhas.some(function(x){ return String(x.orderId)===String(a.orderId); })) return;
+    var mot=_rmSubForaMotivo(a.orderId);
+    if(mot) foraD.push({ orderId:a.orderId, orderNum:a.orderNum||'', qtd:(parseFloat(a.qtd)||0), motivo:mot }); else mudou=true;
+  });
+  if(mudou || !linhas.length){ alert('A distribuição do faltante mudou em outra tela. Feche e abra de novo.'); return; }
+  if(abaixo.length && !confirm('ATENÇÃO — a quantidade da substituta é MENOR que o faltante:\n\n'+abaixo.join('\n')+'\n\nO pedido deixará de ser segurado por este item mesmo assim. Confirmar?')) return;
+  if(acima.length && !confirm('ATENÇÃO — quantidade muito ACIMA do pedido:\n\n'+acima.join('\n')+'\n\nConfira se não houve erro de digitação. Confirmar assim mesmo?')) return;
+  var rotN=(nv.codigo?nv.codigo+' — ':'')+(nv.nome||'');
+  if(!confirm('SUBSTITUIR — '+(it.codigo?it.codigo+' — ':'')+(it.nome||'')+'\n\nSubstituta: '+rotN+'\n'+
+    linhas.map(function(x){ return '  • Pedido '+(x.orderNum||'—')+': '+x.qtd.toLocaleString('pt-BR')+' '+(nv.unidade||un||''); }).join('\n')+'\n\n'+
+    (modo==='estoque'?'A substituta TEM ESTOQUE: o pedido é liberado na hora.':'A substituta será SOLICITADA: entra na próxima lista de compra e o pedido aguarda a chegada dela.')+'\n\nConfirmar?')) return;
+  var now=Date.now(), por=(currentUser&&currentUser.name)||'';
+  var elMt=document.getElementById('rm-sub-motivo');
+  var motivo=String(elMt?elMt.value:'').trim();
+  var de={ itemId:_lcItemIdBase(it), codigo:it.codigo||'', nome:_lcNomeBase(l,it) };
+  // (2ª revisão) GRAVAÇÃO EM BLOCO ÚNICO: primeiro só dados (com desfazer se algo falhar no meio — antes uma
+  // exceção deixava a solicitação da substituta criada sem a decisão, e a nova tentativa dobrava a quantidade);
+  // a decisão é gravada logo em seguida; os efeitos de status e a auditoria vêm depois, cada um protegido.
+  var solicIds=[], _criadas=[], _somadas=[], _novosIt=[];
+  if(modo==='solicitar'){
+    try{
+      linhas.forEach(function(x,oi){
+        var alvo=(solicitacoesCompra||[]).find(function(s){ return s && String(s.orderId)===String(x.orderId) && s.tipo===l.tipo && s.status==='solicitado'; });
+        if(!alvo){
+          var o=(orders||[]).find(function(y){ return String(y.id)===String(x.orderId); });
+          alvo={ id:'solc'+now+'sb'+oi, orderId:x.orderId, orderNum:(o&&o.num)||x.orderNum||'', cliente:(o&&o.cliente)||'', tipo:l.tipo, itens:[], status:'solicitado', listaId:null, criadoPor:por, criadoEm:now, atualizadoEm:now };
+          solicitacoesCompra.push(alvo); _criadas.push(alvo);
+        }
+        if(!Array.isArray(alvo.itens)) alvo.itens=[];
+        var ex=alvo.itens.find(function(y){ return y && String(y.itemId)===String(nv.id); });
+        if(ex){ _somadas.push({ ex:ex, qtd:ex.qtd, tinhaTroca:('trocaDe' in ex), troca:ex.trocaDe, alvo:alvo, atu:alvo.atualizadoEm }); ex.qtd=(parseFloat(ex.qtd)||0)+x.qtd; if(!ex.trocaDe) ex.trocaDe=de; }
+        else { var _ni={ itemId:nv.id, codigo:nv.codigo||'', nome:nv.nome||'', qtd:x.qtd, unidade:nv.unidade||un||'UN', trocaDe:de }; _novosIt.push({ alvo:alvo, item:_ni, atu:alvo.atualizadoEm }); alvo.itens.push(_ni); }
+        alvo.atualizadoEm=now;
+        solicIds.push(alvo.id);
+      });
+    }catch(_eSub){
+      try{
+        _somadas.forEach(function(z){ z.ex.qtd=z.qtd; if(z.tinhaTroca) z.ex.trocaDe=z.troca; else delete z.ex.trocaDe; z.alvo.atualizadoEm=z.atu; });
+        _novosIt.forEach(function(z){ var ix=z.alvo.itens.indexOf(z.item); if(ix>=0) z.alvo.itens.splice(ix,1); z.alvo.atualizadoEm=z.atu; });
+        _criadas.forEach(function(z){ var ix=solicitacoesCompra.indexOf(z); if(ix>=0) solicitacoesCompra.splice(ix,1); });
+      }catch(_e2){}
+      alert('Não foi possível registrar a substituição — nada foi gravado. Feche a janela, atualize a página e tente de novo.');
+      return;
+    }
+  }
+  // decisão gravada com a acao que a versão anterior já conhece (_rmEhSub reconhece pelo campo sub):
+  //   tinha estoque → 'sem_recompra' (este item não será recomprado) · substituta solicitada → 'recompra' (re-solicitado, por outra embalagem)
+  c.recebFaltanteRes={ acao:(modo==='estoque'?'sem_recompra':'recompra'), modo:(modo==='estoque'?'estoque':'solicitada'), sub:{ itemId:nv.id, codigo:nv.codigo||'', nome:nv.nome||'' }, qtds:linhas, fora:foraD, solicIds:solicIds, motivo:motivo, em:now, por:por };
+  try{ _rmFaltCache.map=null; }catch(_e){}
+  linhas.forEach(function(x){
+    if(modo==='solicitar'){ try{ _autoEstoqueSolicitadoPorOrderId(x.orderId,'faltante do recebimento substituído — substituta solicitada'); }catch(_e){} } // v233
+    var o2=(orders||[]).find(function(y){ return String(y.id)===String(x.orderId); });
+    if(o2){ try{ addAudit(o2,'compras','faltante substituído','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': faltaram '+x.faltava.toLocaleString('pt-BR')+' '+un+' — substituída por '+rotN+' ('+x.qtd.toLocaleString('pt-BR')+' '+(nv.unidade||un||'')+'; '+(modo==='estoque'?'tinha estoque':'substituta solicitada')+')'+(motivo?' — '+motivo:'')); }catch(_e){} }
+    try{ _reavaliarComprasPedido(x.orderId); }catch(_e){}
+  });
+  fecha();
+  renderSolMenos(); saveData();
+  alert('Substituição registrada: '+rotN+'.\n'+(modo==='estoque'?'A substituta tem estoque — o pedido deixou de ser segurado por este item.':'Substituta solicitada para '+linhas.length+' pedido(s) — entra na próxima lista de compra de embalagens.'));
+}
+// v287 — TROCAR A DECISÃO de "Incluir no pedido" (decisão 1 do dono, 03/12: o pedido descoberto fica
+// travado até a chegada). Sem isto, faltante anexado a um pedido de compra que não trouxe a mercadoria
+// deixaria o pedido preso sem saída. A decisão antiga (com as chegadas já confirmadas) vai para o
+// histórico do item e o faltante que ainda falta volta a pedir decisão — o que já chegou continua valendo.
+function _rmBtnTrocar(l, it){
+  var c=it&&it.compra, r=c&&c.recebFaltanteRes, f=c&&c.recebFaltante;
+  if(!l || !r || r.acao!=='incluir_pc' || !f) return '';
+  if(!(f.aloc||[]).some(function(a){ return a && (parseFloat(a.qtd)||0)>0; })) return '';
+  return '<br><button onclick="_rmTrocarDecisao(\''+l.id+'\',\''+escapeHtml(String(it.itemId||''))+'\')" title="O faltante não veio (ou não virá) neste pedido de compra: desfaz o anexo e volta a pedir decisão para o que ainda falta. O que já chegou continua valendo." style="font-size:10.5px;padding:2px 8px;margin-top:3px;white-space:nowrap">Trocar decisão</button>';
+}
+function _rmTrocarDecisao(listaId, itemId){
+  var b=_rmItemBusca(listaId, itemId); if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); return; }
+  var it=b.it, c=it.compra, f=c&&c.recebFaltante, r=c&&c.recebFaltanteRes;
+  if(!f || !r || r.acao!=='incluir_pc'){ renderSolMenos(); return; }
+  var pend=(f.aloc||[]).filter(function(a){ return a && (parseFloat(a.qtd)||0)>0; });
+  if(!pend.length){ alert('O faltante dos pedidos já chegou — não há decisão a trocar.'); renderSolMenos(); return; }
+  var un=it.unidade||'';
+  if(!confirm('TROCAR A DECISÃO — '+(it.codigo?it.codigo+' — ':'')+(it.nome||'')+'\n\nO faltante estava anexado ao '+(r.pcNumero||'pedido de compra')+'.\nAinda faltam:\n'+
+    pend.map(function(a){ return '  • Pedido '+(a.orderNum||'—')+': '+(parseFloat(a.qtd)||0).toLocaleString('pt-BR')+' '+un; }).join('\n')+
+    '\n\nO anexo é desfeito e o item volta a pedir decisão (recompra, substituição, outro pedido de compra ou sem recompra). O que já chegou continua valendo. Confirmar?')) return;
+  var now=Date.now(), por=(currentUser&&currentUser.name)||'';
+  var ant={}; Object.keys(r).forEach(function(k){ ant[k]=r[k]; });
+  ant.trocadaEm=now; ant.trocadaPor=por;
+  if(!Array.isArray(c.recebFaltanteResHist)) c.recebFaltanteResHist=[];
+  c.recebFaltanteResHist.push(ant);
+  delete c.recebFaltanteRes;
+  _rmFaltCache.map=null;
+  pend.forEach(function(a){
+    var o=(orders||[]).find(function(x){ return String(x.id)===String(a.orderId); });
+    if(o){ try{ addAudit(o,'compras','decisão do faltante trocada','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': o faltante de '+(parseFloat(a.qtd)||0).toLocaleString('pt-BR')+' '+un+' estava anexado ao '+(r.pcNumero||'pedido de compra')+' e voltou a pedir decisão'); }catch(_e){} }
+  });
+  renderSolMenos(); saveData();
+}
 // v264 — pedido do dono 10/11 (caso do fornecedor que mandou o restante depois, sem pedido novo; o
 // estoque marcou "sem recompra" por falta de opção melhor): o "✕ Sem recompra" agora abre a ESCOLHA —
 // "Resolvido (sem recompra)" (semântica antiga, com motivo) ou "📦 Recebido o restante" (o fornecedor
@@ -16257,7 +16497,7 @@ function _rmSemRecompra(listaId, itemId){
   var b=_rmItemBusca(listaId, itemId); if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); return; }
   var it=b.it, c=it.compra, f=c&&c.recebFaltante;
   if(!f){ alert('Este item não tem faltante registrado.'); return; }
-  if(c.recebFaltanteRes){ renderSolMenos(); return; }
+  if(_rmDecidido(c)){ renderSolMenos(); return; }
   _rmSrCtx={ listaId:listaId, itemId:itemId };
   var qtd=(parseFloat(f.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'');
   var ov=document.getElementById('rm-sr-overlay');
@@ -16286,13 +16526,14 @@ function _rmSemRecompraResolvido(){
   var ov=document.getElementById('rm-sr-overlay');
   if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); if(ov) ov.classList.remove('open'); return; }
   var it=b.it, c=it.compra, f=c&&c.recebFaltante;
-  if(!f || c.recebFaltanteRes){ if(ov) ov.classList.remove('open'); renderSolMenos(); return; }
+  if(!f || _rmDecidido(c)){ if(ov) ov.classList.remove('open'); renderSolMenos(); return; }
   var motivo=(document.getElementById('rm-sr-motivo')?.value||'').trim();
   c.recebFaltanteRes={ acao:'sem_recompra', motivo:motivo, em:Date.now(), por:(currentUser&&currentUser.name)||'' };
   _rmFaltCache.map=null;
   (f.aloc||[]).forEach(function(og){
     var o=(orders||[]).find(function(x){ return String(x.id)===String(og.orderId); });
     if(o){ try{ addAudit(o,'compras','faltante sem recompra','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': faltante de '+(parseFloat(og.qtd)||0).toLocaleString('pt-BR')+' '+(it.unidade||'')+' NÃO será recomprado'+(motivo?' — '+motivo:'')); }catch(_e){} }
+    try{ _reavaliarComprasPedido(og.orderId); }catch(_e){} // v285 — a decisão libera o pedido: o Compras reavalia na hora, em nome de quem decidiu
   });
   _rmSrCtx=null; if(ov) ov.classList.remove('open');
   renderSolMenos(); saveData();
@@ -16308,7 +16549,7 @@ function _rmRestanteRecebido(){
   var ov=document.getElementById('rm-sr-overlay');
   if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); if(ov) ov.classList.remove('open'); return; }
   var it=b.it, c=it.compra, f=c&&c.recebFaltante;
-  if(!f || c.recebFaltanteRes){ if(ov) ov.classList.remove('open'); renderSolMenos(); return; }
+  if(!f || _rmDecidido(c)){ if(ov) ov.classList.remove('open'); renderSolMenos(); return; }
   var q=parseFloat(f.qtd)||0;
   // v271 — registro nascido da quantidade da NOTA (antes da v269): o restante é o que falta no FÍSICO, nunca mais
   try{ if(_rmTemFisico(c)){ var _qFis=_rmQtdFaltante(c); if(_qFis>0 && _qFis<q) q=_qFis; } }catch(_e){}
@@ -16342,7 +16583,7 @@ function _rmIncluirNoPc(listaId, itemId){
   var b=_rmItemBusca(listaId, itemId); if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); return; }
   var it=b.it, c=it.compra, f=c&&c.recebFaltante;
   if(!f){ alert('Este item não tem faltante registrado.'); return; }
-  if(c.recebFaltanteRes){ renderSolMenos(); return; }
+  if(_rmDecidido(c)){ renderSolMenos(); return; }
   var cands=(pedidosCompra||[]).filter(function(p){ return p && p.status!=='recebido'; })
     .sort(function(a,b2){ return String(b2.numero||'').localeCompare(String(a.numero||'')); });
   if(!cands.length){ alert('Nenhum pedido de compra disponível (todos já recebidos).\nSe a mercadoria vier numa compra nova, o pedido de compra nasce na própria compra — use esta opção depois.'); return; }
@@ -16363,7 +16604,7 @@ function _rmIncluirNoPcConfirmar(){
   var b=_rmItemBusca(_rmPcCtx.listaId, _rmPcCtx.itemId);
   if(!b){ alert('Item não encontrado (a lista mudou em outra tela).'); document.getElementById('rm-pc-overlay').classList.remove('open'); return; }
   var it=b.it, c=it.compra, f=c&&c.recebFaltante;
-  if(!f || c.recebFaltanteRes){ document.getElementById('rm-pc-overlay').classList.remove('open'); renderSolMenos(); return; }
+  if(!f || _rmDecidido(c)){ document.getElementById('rm-pc-overlay').classList.remove('open'); renderSolMenos(); return; }
   var pcId=document.getElementById('rm-pc-sel')?.value||'';
   var pc=(pedidosCompra||[]).find(function(p){ return p && p.id===pcId; });
   if(!pc){ alert('Escolha um pedido de compra.'); return; }
@@ -16560,10 +16801,11 @@ function _solStatusEfetivo(s){
     if(!lis.length) return s.status;
     for(var j2=0;j2<lis.length;j2++){ var li=lis[j2];
       if(li.naoComprado) continue;
+      if(_lcParteNaoConcerneSolic(li, s, lis)) continue; // v286 — linha de recompra de outro pedido ou de outra solicitação
       if(!(li.compra&&li.compra.comprado) || li.compraParcial) return (s.status==='comprado')?'comprado':s.status; // v169 — parcial = pendente
       algum=true;
       // v225 — recebido = conciliação carimbou (recebido) OU a conferência FÍSICA contou (v213)
-      if(!(li.compra.recebido || (typeof _recebFisicoConta==='function' && _recebFisicoConta(li.compra)))) todosReceb=false;
+      if(!_recebItemConta(li.compra)) todosReceb=false; // v286 — régua única (zero no físico vence a conciliação)
     }
   }
   // v200 — TODOS os itens resolvidos pelo "✕ Não comprar" (tinha estoque/ajustado/sem estoque) ficava
@@ -16768,6 +17010,12 @@ function _solTabelaWrap(corpo){
 function _solItemLinhaInfo(s, it, lst, _prof){
   var sub='font-size:10.5px;color:var(--text-tertiary)';
   var li=lst?(lst.itens||[]).find(function(x){ return (it.itemId&&x.itemId===it.itemId)||(it.codigo&&x.codigo===it.codigo)||(x.nome&&x.nome===it.nome); }):null;
+  // v286 — solicitação atendida por LINHA DE RECOMPRA desta lista mostra a situação da linha dela
+  // (cotação, compra e recebimento próprios), não a do item original já conferido a menos.
+  if(li && lst && s && s.id!=null){
+    var _liR=(lst.itens||[]).find(function(x){ return x && x.recompra && String(x.splitDe||'')===String(_lcItemIdBase(li)) && (x.origem||[]).some(function(og){ return og && og.solicId!=null && String(og.solicId)===String(s.id); }); });
+    if(_liR) li=_liR;
+  }
   var inf=_solItemCompraInfo(li), c=inf.c;
   // v257 — vínculo verdadeiro (regra do dono 03/11): o pedido não herda o status da compra de um item
   // em que ele NÃO está (origem viva). Quinhão resolvido em marcação anterior mostra a resolução;
@@ -16826,17 +17074,17 @@ function _solItemLinhaInfo(s, it, lst, _prof){
       (_qtdC && Math.abs(_qtdC-_qtdS)>0.001 ? '<br><span style="'+sub+'" title="A compra é feita pela lista consolidada — este volume atende vários pedidos, não só este">compra da lista: '+_qtdC.toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+'</span>' : ''))
     : '<span style="color:var(--text-tertiary)">—</span>';
   var colReceb;
-  if(c && c.recebido){
-    var _rf=_rmSoDifNota(c)?null:c.recebFaltante, _rfr=c.recebFaltanteRes; // v269 — só diferença de nota = "divergente", não "a menos"
+  if(c && c.recebido && _recebItemConta(c)){ // v286 — régua única: zero no físico cai no "não veio" abaixo
+    var _rf=_rmSoDifNota(c)?null:c.recebFaltante, _rfr=(_rmDecidido(c)?c.recebFaltanteRes:null); // v269 · v287 — decisão válida — só diferença de nota = "divergente", não "a menos"
     colReceb='<span style="color:var(--st-ok-tx);font-weight:600;white-space:nowrap">✔ recebido</span>'+
       (c.recebidoEm?'<br><span style="'+sub+'">'+fmtDate(_gstDataDe(c.recebidoEm))+'</span>':'')+
       (_rf?'<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:600" title="A entrega veio menor que a compra — faltaram '+(parseFloat(_rf.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+'">📉 a menos ('+(parseFloat(_rf.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+')</span>'+
-        (_rfr?'<br><span style="'+sub+'">'+(_rfr.acao==='recompra'?'↪ re-solicitado':_rfr.acao==='incluir_pc'?('📦 aguarda no '+escapeHtml(_rfr.pcNumero||'PC')):_rfr.acao==='restante_recebido'?'📦 restante recebido':'✕ sem recompra')+'</span>':'<br><span style="color:var(--st-mid-tx);font-size:10px">decidir em Recebidos a menos</span>'):'')+
+        (_rfr?'<br><span style="'+sub+'">'+(_rmEhSub(_rfr)?_rmSubRotuloCurto(_rfr):_rfr.acao==='recompra'?'↪ re-solicitado':_rfr.acao==='incluir_pc'?('📦 aguarda no '+escapeHtml(_rfr.pcNumero||'PC')):_rfr.acao==='restante_recebido'?'📦 restante recebido':'✕ sem recompra')+'</span>':'<br><span style="color:var(--st-mid-tx);font-size:10px">decidir em Recebidos a menos</span>'):'')+
       (c.recebidoDivergente&&!_rf?'<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:600" title="Quantidade ou preço recebidos diferentes do que foi comprado">⚠ divergente</span>':'');
     // v210 — quinhão DESTE pedido no rateio (caso 102798/válvula 14/08): "recebido" no geral, mas o
     // rateio por D1 deixou este pedido descoberto — destaca a falta específica dele
     var _mineA=_rf&&s&&(_rf.aloc||[]).find(function(x){ return String(x.orderId)===String(s.orderId); });
-    if(_mineA) colReceb+='<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:700" title="O rateio por D1 do recebimento a menos deixou ESTE pedido descoberto">⚠ faltaram '+(parseFloat(_mineA.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+' DESTE pedido</span>';
+    if(_mineA) colReceb+='<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:700" title="A distribuição do recebimento a menos (por data de saída) deixou ESTE pedido descoberto">⚠ faltaram '+(parseFloat(_mineA.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+' DESTE pedido</span>';
   } else if(c && c.recebFisicoEm!=null){
     // v211 — recebimento FÍSICO (📦 Gestão de Pedidos, fluxo v210) conta como RECEBIDO na mercadoria
     // (reporte do dono 14/08, PC-041/NF 170025: o pedido constava recebido e aqui seguia "aguardando
@@ -16846,10 +17094,11 @@ function _solItemLinhaInfo(s, it, lst, _prof){
     if(c.recebFisicoQtd!=null && _qF<=0){
       colReceb='<span style="color:var(--st-bad-tx);font-weight:600;white-space:nowrap" title="Conferência física registrou ZERO recebido deste item">✕ não veio</span>'+
         '<br><span style="'+sub+'">'+fmtDate(_gstDataDe(c.recebFisicoEm))+'</span>'+
-        '<br><span style="color:var(--st-mid-tx);font-size:10px">decidir em Recebidos a menos</span>';
+        '<br><span style="color:var(--st-mid-tx);font-size:10px">'+(_rmDecidido(c)?(_rmEhSub(c.recebFaltanteRes)?_rmSubRotuloCurto(c.recebFaltanteRes):c.recebFaltanteRes.acao==='recompra'?'re-solicitado':c.recebFaltanteRes.acao==='incluir_pc'?'aguarda em outro pedido de compra':c.recebFaltanteRes.acao==='sem_recompra'?'sem recompra':'decidido em Recebidos a menos'):'decidir em Recebidos a menos')+'</span>'; // v285 — mostra a decisão já tomada
     } else {
     colReceb='<span style="color:var(--st-ok-tx);font-weight:600;white-space:nowrap">✔ recebido</span>'+
       '<br><span style="'+sub+'">'+fmtDate(_gstDataDe(c.recebFisicoEm))+'</span>'+
+      _rmMeuFaltHtml(c, (typeof s!=='undefined'?s:null), it)+ // v287
       (_qC2 && Math.abs(_qF-_qC2)>0.001?'<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:600" title="Conferência física: chegou diferente do comprado">📦 chegou '+_qF.toLocaleString('pt-BR')+' de '+_qC2.toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+'</span>':'')+
       '<br><span style="color:var(--st-mid-tx);font-size:10px" title="Valores/XML e lançamento para o Caixa pendentes no menu Compras › Recebimento de Pedido">conciliação pendente</span>';
     }
@@ -16877,10 +17126,10 @@ function _solItemLinhaInfo(s, it, lst, _prof){
     var _nfSub = inf.nf ? '<br><span style="'+sub+'">NF '+escapeHtml(inf.nf)+'</span>' : '';
     var _avisos='';
     if(c.recebido){
-      var _rfB=_rmSoDifNota(c)?null:c.recebFaltante, _rfrB=c.recebFaltanteRes; // v269
+      var _rfB=_rmSoDifNota(c)?null:c.recebFaltante, _rfrB=(_rmDecidido(c)?c.recebFaltanteRes:null); // v269 · v287 — decisão válida
       if(_rfB){
         _avisos+='<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:600" title="A entrega veio menor que a compra">📉 a menos ('+(parseFloat(_rfB.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+')</span>'+
-          (_rfrB?'<br><span style="'+sub+'">'+(_rfrB.acao==='recompra'?'↪ re-solicitado':_rfrB.acao==='restante_recebido'?'📦 restante recebido':'✕ sem recompra')+'</span>':'<br><span style="color:var(--st-mid-tx);font-size:10px">decidir em Recebidos a menos</span>');
+          (_rfrB?'<br><span style="'+sub+'">'+(_rmEhSub(_rfrB)?_rmSubRotuloCurto(_rfrB):_rfrB.acao==='incluir_pc'?('📦 aguarda no '+escapeHtml(_rfrB.pcNumero||'PC')):_rfrB.acao==='recompra'?'↪ re-solicitado':_rfrB.acao==='restante_recebido'?'📦 restante recebido':'✕ sem recompra')+'</span>':'<br><span style="color:var(--st-mid-tx);font-size:10px">decidir em Recebidos a menos</span>');
         var _mineB=s&&(_rfB.aloc||[]).find(function(x){ return String(x.orderId)===String(s.orderId); });
         if(_mineB) _avisos+='<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:700">⚠ faltaram '+(parseFloat(_mineB.qtd)||0).toLocaleString('pt-BR')+' '+escapeHtml(it.unidade||'')+' DESTE pedido</span>';
       }
@@ -16906,7 +17155,7 @@ function _solItemLinhaInfo(s, it, lst, _prof){
         (_pdt?'<br><span style="'+sub+'">'+fmtDate(_gstDataDe(_pdt))+'</span>':'')+_nfSub+_avisos;
     } else {
       colStPed='<span style="'+sub+'">compra sem pedido de compra</span>'+
-        (c.recebido||(typeof _recebFisicoConta==='function'&&_recebFisicoConta(c))?'<br><span style="color:var(--st-ok-tx);font-weight:600;font-size:11px">✔ recebido</span>':'<br><span style="color:var(--text-tertiary);font-size:10.5px">aguardando recebimento</span>')+_nfSub+_avisos;
+        (_recebItemConta(c)?'<br><span style="color:var(--st-ok-tx);font-weight:600;font-size:11px">✔ recebido</span>':'<br><span style="color:var(--text-tertiary);font-size:10.5px">aguardando recebimento</span>')+_nfSub+_avisos;
     }
   }
   // v254 — ITEM TROCADO SEGUE O SUBSTITUTO (ordem do dono 22/10, caso 103826: 100372 trocado por
@@ -17064,7 +17313,7 @@ function verListaCompraPedido(orderId){
                  : _r2==='troca_solicitada' ? '🔁 embalagem TROCADA'+(li2.trocadoPor?' por '+escapeHtml((li2.trocadoPor.codigo?li2.trocadoPor.codigo+' — ':'')+(li2.trocadoPor.nome||'')):'')+' — substituta re-solicitada' // v232
                  : '✕ NÃO comprada'+(li2.naoCompradoMotivo?' — motivo: '+escapeHtml(li2.naoCompradoMotivo):' (sem motivo registrado)');
           } else if(c2 && c2.recebFaltanteRes && c2.recebFaltanteRes.acao==='recompra'){
-            desf='📉 entrega veio A MENOR — re-solicitada';
+            desf=_rmEhSub(c2.recebFaltanteRes)?'📉 entrega veio A MENOR — embalagem SUBSTITUÍDA (substituta solicitada)':'📉 entrega veio A MENOR — re-solicitada'; // v287
           } else if(c2){
             desf='✔ COMPRADA — a solicitação seguinte é volume ADICIONAL';
           } else if(h2.lst && nx && nx.lst && h2.lst.id===nx.lst.id){
@@ -17407,6 +17656,9 @@ function _autoEstoqueSolicitado(o, motivo){
   if(!o) return; if(!o.statuses) o.statuses={};
   var cur=o.statuses.estoque||'Não iniciado';
   if(cur==='Separação completa'){
+    // v287 — (2ª revisão independente 03/12) pedido que JÁ SAIU fisicamente nunca regride: a separação aconteceu
+    // de fato. Sem esta guarda, recompra ou saldo devolvido para pedido já enviado derrubava o status dele.
+    try{ if(typeof _expSaiu==='function' && _expSaiu(o)) return; }catch(_e){}
     // v234 — HOTFIX do incidente 22-23/09 (157 pedidos rebaixados em massa; casos 103578/103624):
     // o _healEstoqueNaoNec (v168, roda a CADA refresh) chama esta função para todo pedido com
     // "não necessário" marcado — sem esta guarda, qualquer separação legítima era regredida em
@@ -18124,6 +18376,26 @@ function _cplAplicarSelecao(listaId){
     (s.itens||[]).forEach(function(it){
       var q=parseFloat(it.qtd)||0; if(q<=0) return;
       var ex=(l.itens||[]).find(function(x){ return x.itemId===it.itemId; });
+      // v286 — REGRA DO DONO 03/12: item desta lista já conferido A MENOS não recebe mais demanda (antes a
+      // recompra somava no próprio item: virava "compra parcial" ou ficava presa a uma compra encerrada, e
+      // o pedido nunca destravava). A recompra entra em LINHA PRÓPRIA (irmã do item, splitDe) — cotada,
+      // comprada e recebida à parte; quando ela chega, o pedido destrava. Linha de recompra ainda aberta
+      // recebe as próximas (soma normal, regras de sempre).
+      // (revisão) decide pela FAMÍLIA: na compra dividida a parte que veio a menos pode ser a do 2º fornecedor;
+      // e a linha de recompra só recebe soma enquanto NÃO foi comprada (depois disso, linha nova).
+      var _famCp=_lcPartesDoItem(l, it.itemId).filter(function(p){ return p && !p.recompra; });
+      var _temRcCp=(l.itens||[]).some(function(x){ return x && x.recompra && !x.naoComprado && String(x.splitDe||'')===String(it.itemId); });
+      if(ex && (_famCp.some(_lcItemFechadoComFalta) || _temRcCp)){
+        var _rcL=(l.itens||[]).find(function(x){ return x && x.recompra && String(x.splitDe||'')===String(it.itemId) && !x.naoComprado && !(x.compra && x.compra.comprado); });
+        if(!_rcL){
+          var _nR=1; while((l.itens||[]).some(function(x){ return x && String(x.itemId)===String(it.itemId)+'~r'+_nR; })) _nR++;
+          l.itens.push({ itemId:String(it.itemId)+'~r'+_nR, splitDe:String(it.itemId), recompra:true, codigo:it.codigo||ex.codigo, nome:(ex.nome||it.nome||'')+' — recompra', unidade:it.unidade||ex.unidade, qtdTotal:q, origem:[{orderId:s.orderId, orderNum:s.orderNum, qtd:q, solicId:s.id}], cotacoes:[], escolhida:null, compra:{} });
+          novos++;
+          avisos.push('↪ '+(ex.nome||'')+': o item desta lista já foi conferido A MENOS — a quantidade nova ('+q.toLocaleString('pt-BR')+' '+(ex.unidade||'')+', pedido '+(s.orderNum||'—')+') entrou em LINHA PRÓPRIA de recompra, para ser cotada, comprada e recebida à parte.');
+          return;
+        }
+        ex=_rcL;
+      }
       if(ex){
         // v169 — item estava "não comprado" (devolvido): reativa do zero com a quantidade nova
         // (as qtds antigas já viraram a própria pendência que está entrando agora)
@@ -18138,7 +18410,7 @@ function _cplAplicarSelecao(listaId){
           avisos.push('↩ '+(ex.nome||'')+': estava "NÃO COMPRADO" — reativado com '+q+' '+(ex.unidade||'')+' (resolução anterior guardada no histórico do item)');
           return;
         }
-        ex.qtdTotal=(parseFloat(ex.qtdTotal)||0)+q; (ex.origem=ex.origem||[]).push({orderId:s.orderId, orderNum:s.orderNum, qtd:q}); somados++;
+        ex.qtdTotal=(parseFloat(ex.qtdTotal)||0)+q; var _ogN={orderId:s.orderId, orderNum:s.orderNum, qtd:q}; if(ex.recompra) _ogN.solicId=s.id; (ex.origem=ex.origem||[]).push(_ogN); somados++;
         // v169 (regra do dono 21/07): item JÁ COMPRADO com o solicitado subindo acima do comprado
         // vira COMPRA PARCIAL — para status (lados/Gestão a Vista) conta como NÃO comprado até
         // estornar e comprar o total. Item já COTADO gera aviso (a cotação pode precisar de revisão).
@@ -18448,6 +18720,7 @@ function _pedidoTudoNoEstado(orderId, campo){ // campo: 'comprado' | 'recebido'
       if(!lis.length) return false;
       for(var j2=0;j2<lis.length;j2++){ var li=lis[j2];
         if(li.naoComprado) continue; // v138 — não comprado foi RE-ENFILEIRADO: conta na nova solicitação, não nesta lista
+        if(_lcParteNaoConcerne(li, orderId, lis)) continue; // v286 — linha de recompra de outro pedido (e o espelho)
         if(!li.compra || !li.compra[campo] || li.compraParcial) return false; // v169 — parcial = não comprado
       }
     }
@@ -18487,30 +18760,38 @@ function _lcParcialSaldo(listaId, ref){
   var falta=+(qt-qc).toFixed(4);
   if(!(falta>0)){ delete it.compraParcial; renderListaCompra(); saveData(); return; } // a compra já cobre o solicitado — só limpa a marca
   // rateio por D1 (mais antigo primeiro); pseudo-pedidos (avulsa/anestésico) e pedidos sem D1 vão por último
-  var d1De=function(og){ if(_solEhPseudo(og.orderId)) return '9999-12-30'; var o=(orders||[]).find(function(x){ return String(x.id)===String(og.orderId); }); return (o&&o.d1)||'9999-12-31'; };
-  var ordem=(it.origem||[]).slice().sort(function(a,b){ return d1De(a).localeCompare(d1De(b)); });
-  var resta=qc, cobertos=[], saldo=[];
+  var d1De=_lcSaidaDe; // v287 — distribuição pela DATA DE SAÍDA (previsão de envio; empate pela data do pedido), não mais pela data do pedido
+  var _divPS=_lcEhDividida(l, it);
+  var ordem=(_divPS?_lcDemandaFamilia(l, it):(it.origem||[]).slice()).sort(function(a,b){ return d1De(a).localeCompare(d1De(b)); });
+  // (revisão) parte de compra dividida: o que cabe às outras partes (compradas ou ainda por comprar) também cobre
+  var _outrasPS=_divPS ? _lcPartesDivisao(l, it).filter(function(p){ return p!==it; }) : [];
+  var resta=+(qc+_outrasPS.reduce(function(sm,p){ return sm+_lcTamanhoParte(p); },0)).toFixed(4), cobertos=[], saldo=[];
+  var _ogPS=function(og, q){ var x={orderId:og.orderId, orderNum:og.orderNum, qtd:q}; if(og.solicId!=null) x.solicId=og.solicId; return x; }; // preserva o vínculo com a solicitação
   ordem.forEach(function(og){
     var q=parseFloat(og.qtd)||0; if(q<=0) return;
     var usa=Math.min(q,resta); resta=+(resta-usa).toFixed(4);
-    if(usa>0) cobertos.push({orderId:og.orderId, orderNum:og.orderNum, qtd:usa});
+    if(usa>0) cobertos.push(_ogPS(og, usa));
     var fS=+(q-usa).toFixed(4);
-    if(fS>0) saldo.push({orderId:og.orderId, orderNum:og.orderNum, qtd:fS});
+    if(fS>0) saldo.push(_ogPS(og, fS));
   });
   var un=it.unidade||'';
   var resumo='↪ SALDO PARA A PRÓXIMA LISTA — '+(it.codigo?it.codigo+' — ':'')+(it.nome||'')+'\n\n'+
     'Solicitado: '+qt.toLocaleString('pt-BR')+' '+un+' · Comprado: '+qc.toLocaleString('pt-BR')+' '+un+'\n'+
     'A compra fica FECHADA com '+qc.toLocaleString('pt-BR')+' e o item deixa de ser parcial.\n\n'+
-    'Rateio (D1 mais antigo primeiro):\n'+
+    'Distribuição (quem sai antes primeiro):\n'+
     cobertos.map(function(c){ return '  ✓ Pedido '+(c.orderNum||'—')+': coberto com '+c.qtd.toLocaleString('pt-BR'); }).join('\n')+'\n'+
-    saldo.map(function(s){ return '  ↪ Pedido '+(s.orderNum||'—')+': '+s.qtd.toLocaleString('pt-BR')+' voltam como solicitação pendente (próxima lista)'; }).join('\n')+
+    saldo.map(function(s){ return _lcJaSaiu(s.orderId) ? ('  ✕ Pedido '+(s.orderNum||'—')+': já enviado — o saldo de '+s.qtd.toLocaleString('pt-BR')+' NÃO volta (o pedido não precisa mais)') : ('  ↪ Pedido '+(s.orderNum||'—')+': '+s.qtd.toLocaleString('pt-BR')+' voltam como solicitação pendente (próxima lista)'); }).join('\n')+
     '\n\nConfirmar?';
   if(!confirm(resumo)) return;
   var now=Date.now();
   it.qtdTotal=qc;
   it.origem=cobertos;
   delete it.compraParcial;
+  // v287 — (2ª revisão independente 03/12) pedido que JÁ SAIU não recebe saldo de volta (regra v131)
+  var _saldoSaiu=saldo.filter(function(og){ return _lcJaSaiu(og.orderId); });
+  saldo=saldo.filter(function(og){ return _saldoSaiu.indexOf(og)<0; });
   it.parcialSaldo={em:now, por:(currentUser&&currentUser.name)||'', devolvido:saldo.slice()}; // rastro da resolução
+  if(_saldoSaiu.length) it.parcialSaldo.semDevolver=_saldoSaiu.slice();
   // devolve o saldo como solicitação pendente (agrupa na aberta do pedido, ou cria — mesmo padrão do sem_estoque)
   saldo.forEach(function(og,oi){
     // v248 — ativo de pedido produzido+enviado completo não volta como solicitação presa ao pedido (ordem do dono 13/10)
@@ -18523,9 +18804,10 @@ function _lcParcialSaldo(listaId, ref){
       alvo={ id:'solc'+now+'ps'+oi, orderId:og.orderId, orderNum:ehPseudoOg?_piOg.num:((o&&o.num)||og.orderNum||''), cliente:ehPseudoOg?_piOg.cliente:((o&&o.cliente)||''), tipo:l.tipo, itens:[], status:'solicitado', listaId:null, criadoPor:(currentUser&&currentUser.name)||'', criadoEm:now, atualizadoEm:now };
       solicitacoesCompra.push(alvo);
     }
-    var ex=(alvo.itens||[]).find(function(x){ return x.itemId===it.itemId; });
+    var _idB=_lcItemIdBase(it); // v286 — linha-irmã devolve o INSUMO de origem
+    var ex=(alvo.itens||[]).find(function(x){ return String(x.itemId)===String(_idB); });
     if(ex) ex.qtd=(parseFloat(ex.qtd)||0)+og.qtd;
-    else alvo.itens.push({ itemId:it.itemId, codigo:it.codigo, nome:it.nome, qtd:og.qtd, unidade:it.unidade||'UN' });
+    else alvo.itens.push({ itemId:_idB, codigo:it.codigo, nome:_lcNomeBase(l,it), qtd:og.qtd, unidade:it.unidade||'UN' });
     alvo.atualizadoEm=now;
     if(l.tipo==='embalagem') _autoEstoqueSolicitadoPorOrderId(og.orderId,'saldo da compra parcial devolvido'); // v233
   });
@@ -18536,7 +18818,7 @@ function _lcParcialSaldo(listaId, ref){
     var o=(orders||[]).find(function(x){ return String(x.id)===String(og.orderId); });
     if(o){
       var sOg=saldo.find(function(s){ return String(s.orderId)===String(og.orderId); });
-      try{ addAudit(o,'compras','compra parcial','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': compra fechada com '+qc.toLocaleString('pt-BR')+' '+un+(sOg?('; saldo de '+sOg.qtd.toLocaleString('pt-BR')+' devolvido p/ próxima lista'):'; pedido coberto pelo rateio (D1)')); }catch(_e){}
+      try{ addAudit(o,'compras','compra parcial','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': compra fechada com '+qc.toLocaleString('pt-BR')+' '+un+(sOg?('; saldo de '+sOg.qtd.toLocaleString('pt-BR')+' devolvido p/ próxima lista'):'; pedido coberto pela distribuição (data de saída)')); }catch(_e){}
     }
     try{ _reavaliarComprasPedido(og.orderId); }catch(_e){}
   });
@@ -18626,7 +18908,7 @@ function _ncConfirmar(){
   var it=_lcItemByRef(l, _ncCtx.ref);
   var _fecha=function(){ document.getElementById('nc-overlay').classList.remove('open'); _ncCtx=null; };
   if(!it){ alert('Este item não está mais nesta lista (ela mudou em outra tela). Feche e reabra a lista.'); _fecha(); return; }
-  if(op==='trocar' && String(_nv.id)===String(it.itemId)){ alert('A substituta é a MESMA embalagem deste item — escolha outra.'); return; }
+  if(op==='trocar' && (String(_nv.id)===String(it.itemId) || String(_nv.id)===String(_lcItemIdBase(it)))){ alert('A substituta é a MESMA embalagem deste item — escolha outra.'); return; }
   if(it.compra && it.compra.comprado){ alert('Este item já foi comprado (em outra tela).'); _fecha(); return; }
   if(it.naoComprado){ _fecha(); return; }
   it.naoComprado=true;
@@ -18651,10 +18933,11 @@ function _ncConfirmar(){
         alvo={ id:'solc'+now+'r'+oi, orderId:og.orderId, orderNum:ehPseudoOg?_piOg.num:((o&&o.num)||og.orderNum||''), cliente:ehPseudoOg?_piOg.cliente:((o&&o.cliente)||''), tipo:l.tipo, itens:[], status:'solicitado', listaId:null, criadoPor:(currentUser&&currentUser.name)||'', criadoEm:now, atualizadoEm:now };
         solicitacoesCompra.push(alvo);
       }
-      var ex=(alvo.itens||[]).find(function(x){ return x.itemId===it.itemId; });
+      var _idB=_lcItemIdBase(it); // v286 — linha-irmã devolve o INSUMO de origem
+      var ex=(alvo.itens||[]).find(function(x){ return String(x.itemId)===String(_idB); });
       // v175 — marca FORA DE ESTOQUE no item devolvido (fila própria; Gerar lista pergunta se inclui)
       if(ex){ ex.qtd=(parseFloat(ex.qtd)||0)+qtd; ex.semEstoque=true; ex.semEstoqueEm=now; ex.semEstoquePor=(currentUser&&currentUser.name)||''; }
-      else alvo.itens.push({ itemId:it.itemId, codigo:it.codigo, nome:it.nome, qtd:qtd, unidade:it.unidade||'UN', semEstoque:true, semEstoqueEm:now, semEstoquePor:(currentUser&&currentUser.name)||'' });
+      else alvo.itens.push({ itemId:_idB, codigo:it.codigo, nome:_lcNomeBase(l,it), qtd:qtd, unidade:it.unidade||'UN', semEstoque:true, semEstoqueEm:now, semEstoquePor:(currentUser&&currentUser.name)||'' });
       alvo.atualizadoEm=now; devolvidos++;
       if(l.tipo==='embalagem') _autoEstoqueSolicitadoPorOrderId(og.orderId,'item sem estoque devolvido à fila'); // v233
     });
@@ -18702,6 +18985,12 @@ function _acompStatusItem(s, it){
   if(s.status==='solicitado' || !s.listaId) return {st:'Solicitado', li:null};
   var l=(listasCompra||[]).find(function(x){ return x.id===s.listaId; });
   var parts=l?_lcPartesDoItem(l, it.itemId):[]; // v186 — compra dividida: o status agrega as partes
+  var _todasP=parts.slice();
+  parts=parts.filter(function(p){ return !_lcParteNaoConcerneSolic(p, s, _todasP); }); // v286 — linha de recompra de outro pedido (ou de outra solicitação) fica fora do status desta
+  // v286 — e a solicitação que GEROU a linha de recompra é medida só por ela (o item original, já
+  // conferido a menos, é assunto da solicitação anterior)
+  var _minhasRc=parts.filter(function(p){ return p.recompra && (p.origem||[]).some(function(og){ return og && og.solicId!=null && String(og.solicId)===String(s.id); }); });
+  if(_minhasRc.length) parts=_minhasRc;
   var li=parts[0]||null;
   if(!li) return {st:'Em lista', li:null};
   // v257 — vínculo verdadeiro (regra do dono 03/11): o status deste PEDIDO depende de ele estar na
@@ -18719,18 +19008,19 @@ function _acompStatusItem(s, it){
   var vivos=parts.filter(function(p){ return !p.naoComprado; });
   // v211 — recebimento FÍSICO (recebFisicoEm, fluxo v210) conta como recebido no Acompanhamento;
   // a conciliação pendente é etapa do financeiro, não da mercadoria (reporte do dono 14/08, PC-041)
-  if(vivos.length && vivos.every(function(p){ return p.compra && (p.compra.recebido || _recebFisicoConta(p.compra)); })){
+  if(vivos.length && vivos.every(function(p){ return p.compra && (_recebItemConta(p.compra) || _recebZeroDecidido(p, s.orderId, _todasP)); })){ // v285 — zero com decisão: cai no "Recebido a menos" com o estado da decisão
     // v210 — caso 102798/válvula (14/08): a compra da LISTA foi recebida, mas o RATEIO por D1 deixou
     // o quinhão DESTE pedido descoberto — o Acompanhamento dizia "Recebido" e o Recebidos a menos
     // dizia "faltam 10" ao mesmo tempo. Agora o status cruza com o rateio: quinhão descoberto =
     // "Recebido a menos", com a quantidade e o estado da decisão.
     var _mine=null;
-    parts.some(function(p){ if(typeof _rmSoDifNota==='function' && _rmSoDifNota(p.compra)) return false; /* v271 — físico completo: só diferença de nota */ var f=p.compra&&p.compra.recebFaltante; var a=f&&(f.aloc||[]).find(function(x){ return String(x.orderId)===String(s.orderId) && (parseFloat(x.qtd)||0)>0; }); if(a){ _mine={qtd:(parseFloat(a.qtd)||0), res:p.compra.recebFaltanteRes||null}; return true; } return false; }); // v257 — quinhão já coberto (chegou em outro PC) não reaparece como "a menos"
+    parts.some(function(p){ if(typeof _rmSoDifNota==='function' && _rmSoDifNota(p.compra)) return false; /* v271 — físico completo: só diferença de nota */ var f=p.compra&&p.compra.recebFaltante; var a=f&&(f.aloc||[]).find(function(x){ return String(x.orderId)===String(s.orderId) && (parseFloat(x.qtd)||0)>0; }); if(a){ _mine={qtd:(parseFloat(a.qtd)||0), res:(_rmDecidido(p.compra)?p.compra.recebFaltanteRes:null)}; return true; } return false; }); // v257 — quinhão já coberto (chegou em outro PC) não reaparece como "a menos"
     if(_mine) return {st:'Recebido a menos', li:li, falt:_mine};
     return {st:'Recebido', li:li};
   }
   if(vivos.length && vivos.every(function(p){ return p.compra && p.compra.comprado; })) return {st:'Comprado', li:li};
-  if(parts.some(function(p){ return (p.cotacoes||[]).length; })) return {st:'Orçado', li:li};
+  var _pendP=parts.filter(function(p){ return !(p.compra && p.compra.comprado); }); // v286 — parte já comprada (item original da recompra) não define "Orçado"
+  if((_pendP.length?_pendP:parts).some(function(p){ return (p.cotacoes||[]).length; })) return {st:'Orçado', li:li};
   return {st:'Em lista', li:li};
 }
 // v248 — FILTRO DE STATUS POR CHECKBOX no Acompanhamento (ordem do dono 13/10: "pode filtrar
@@ -18845,7 +19135,7 @@ function renderSolAcomp(){
         '<td style="'+td+'"><span style="font-size:11px;font-weight:600;color:'+(_cor[x.status]||'')+'">'+x.status+'</span>'+(x.motivo?' <span style="font-size:10px;color:var(--text-tertiary)" title="'+escapeHtml(x.motivo)+'">ⓘ</span>':'')+
           (x.resAnt?'<div style="font-size:9.5px;color:var(--text-tertiary)" title="O quinhão deste pedido foi resolvido numa marcação anterior; o item foi recomprado depois para outros pedidos">resolvido em marcação anterior — conta como entregue</div>':'')+ // v257
           (x.fora?'<div style="margin-top:3px"><span style="font-size:9.5px;color:var(--st-bad-tx);font-weight:600" title="A solicitação aponta para a lista, mas a quantidade deste pedido não está no item (dado antigo — a reativação de item descartava origens antes da v257)">vínculo inconsistente</span><br><button onclick="_foraListaDevolver(\''+escapeHtml(x.sid)+'\',\''+escapeHtml(x.iid)+'\')" title="O item sai da solicitação presa à lista e vira solicitação pendente — entra na próxima lista de compra" style="font-size:10px;padding:2px 8px;margin-top:2px">↪ Devolver à fila</button></div>':'')+ // v257
-          (x.falt?'<div style="font-size:9.5px;color:var(--st-bad-tx);font-weight:600" title="O rateio por D1 do recebimento a menos deixou este pedido descoberto">faltam '+x.falt.qtd.toLocaleString('pt-BR')+' '+escapeHtml(x.unidade||'')+' deste pedido · '+(x.falt.res?(x.falt.res.acao==='recompra'?'↪ re-solicitado':x.falt.res.acao==='incluir_pc'?'📦 aguarda no '+escapeHtml(x.falt.res.pcNumero||'PC'):'✕ sem recompra'):'decidir em Recebidos a menos')+'</div>':'')+
+          (x.falt?'<div style="font-size:9.5px;color:var(--st-bad-tx);font-weight:600" title="A distribuição do recebimento a menos (por data de saída) deixou este pedido descoberto">faltam '+x.falt.qtd.toLocaleString('pt-BR')+' '+escapeHtml(x.unidade||'')+' deste pedido · '+(x.falt.res?(_rmEhSub(x.falt.res)?_rmSubRotuloCurto(x.falt.res):x.falt.res.acao==='recompra'?'↪ re-solicitado':x.falt.res.acao==='incluir_pc'?'📦 aguarda no '+escapeHtml(x.falt.res.pcNumero||'PC'):'✕ sem recompra'):'decidir em Recebidos a menos')+'</div>':'')+
           ((x.lista&&(x.status==='Em lista'||x.status==='Orçado'))?'<div style="font-size:9.5px;font-family:monospace;color:var(--text-tertiary)" title="Lista de compra em que o item está">'+escapeHtml(x.lista)+'</div>':'')+'</td>'+
         '<td style="'+td+'">'+escapeHtml(x.fornecedor||'—')+'</td>'+
         '<td style="'+td+'">'+(x.dtSolic?fmtDate(_dtLocalStr(x.dtSolic)):'—')+'</td>'+
@@ -18923,7 +19213,7 @@ function _ladoComprasEstado(o, tipo, cutTs){
     if(typeof _expSaiu==='function' && _expSaiu(o)) return {definido:true, compradoOk:true, recebidoOk:true};
     return {definido:false, compradoOk:false, recebidoOk:false};
   }
-  var compradoOk=true, recebidoOk=true, pcOk=true;
+  var compradoOk=true, recebidoOk=true, pcOk=true, menosOk=true; // v287 — menosOk: entrega a menos com este pedido descoberto (só barra o AVANÇAR)
   for(var i=0;i<solics.length;i++){
     var s=solics[i];
     if(!s.listaId || s.status==='solicitado') return {definido:true, compradoOk:false, recebidoOk:false, pcOk:false};
@@ -18936,11 +19226,13 @@ function _ladoComprasEstado(o, tipo, cutTs){
       // ESTÁ (origem viva). Quinhão resolvido em marcação anterior não segura (igual "não comprado");
       // vínculo falso ('fora', dado antigo) SEGURA o lado — salvo pedido que já saiu fisicamente
       // (resolvido de fato, mesma regra v175 da linha acima).
-      var _qn=_lcQuinhaoPartes(lis, o.id);
+      var _qn=_lcQuinhaoPartes(_lcPartesQuinhao(lis, s), o.id);
       if(_qn.t==='resolvido') continue;
       if(_qn.t==='fora'){ if(!(typeof _expSaiu==='function' && _expSaiu(o))){ compradoOk=false; recebidoOk=false; } continue; }
       for(var j2=0;j2<lis.length;j2++){ var li=lis[j2];
         if(li.naoComprado) continue;
+        if(_lcParteNaoConcerne(li, o.id, lis)) continue; // v286 — linha de recompra de OUTRO pedido não segura este (e o espelho)
+        if(cutTs && _lcRecompraPosCorte(li, o.id, cutTs)) continue; // v286 — recompra solicitada DEPOIS do selo não o apaga (mesma regra v159 da solicitação complementar)
         // v169 — COMPRA PARCIAL (solicitado subiu acima do comprado após complemento): conta como NÃO comprado
         if(!li.compra || !li.compra.comprado || li.compraParcial) compradoOk=false;
         else if(tipo==='embalagem' && li.compra.pedidoCompraId){ // v245 — comprado MAS o PC ainda ABERTO → selo espera o fechamento do PC
@@ -18951,21 +19243,173 @@ function _ladoComprasEstado(o, tipo, cutTs){
         // itens recebidos na Gestão de Pedidos e o "Produto entregue" preso esperando a conciliação)
         // v218 — refinamento (revisão 26/08, casos GAROPABA/CERA DE CANDELILA 0 recebidos): conferência
         // física com quantidade ZERO é item que NÃO VEIO — não pode destravar o "Produto entregue".
-        if(!li.compra || !(li.compra.recebido || _recebFisicoConta(li.compra)) || li.compraParcial) recebidoOk=false;
+        if(!li.compra || !(_recebItemConta(li.compra) || _recebZeroDecidido(li, o.id, lis)) || li.compraParcial) recebidoOk=false; // v285 — zero com decisão tomada não segura
+        if(_recebMenosSegura(li, o.id, lis, o)) menosOk=false; // v287 — campo próprio: as rotinas de retorno automático não o leem
       }
     }
   }
-  return {definido:true, compradoOk:compradoOk, recebidoOk:recebidoOk, pcOk:pcOk};
+  return {definido:true, compradoOk:compradoOk, recebidoOk:recebidoOk, pcOk:pcOk, menosOk:menosOk};
 }
 // v218 — FÍSICO CONTA COMO RECEBIDO SÓ SE ALGO CHEGOU (revisão 26/08): conferência com qtd ZERO
 // é item que não veio; qtd não registrada (legado) mantém o comportamento v213 (conta).
 // Predicado ÚNICO usado pelo motor, pelo espelho e pelo Acompanhamento — divergência entre eles é bug.
 function _recebFisicoConta(c){ if(!c || c.recebFisicoEm==null) return false; var q=parseFloat(c.recebFisicoQtd); return !(q<=0); }
+// v286 — MERCADORIA CHEGOU? (ordem do dono 03/12, item 4) A conferência física com ZERO vence a
+// conciliação financeira: o lançamento da nota (compra.recebido) não transforma em recebido um item
+// que o estoque conferiu como não entregue — o pedido só sai pela decisão em "Recebidos a menos" ou
+// pela chegada ("Recebido o restante"/"Incluir no pedido", que somam no físico). Sem conferência
+// física (legado) a conciliação continua valendo. Régua única do motor, do detalhe, do Acompanhamento
+// e do status da solicitação.
+function _recebItemConta(c){
+  if(!c) return false;
+  if(c.recebFisicoEm!=null && c.recebFisicoQtd!=null && c.recebFisicoQtd!=='' && parseFloat(c.recebFisicoQtd)<=0) return false;
+  return !!(c.recebido || _recebFisicoConta(c));
+}
+// v285 — ORDEM DO DONO 03/12 (caso 104423: compra da Fagron EXTRAVIADA, conferida com ZERO; o Luiz
+// re-solicitou em "Recebidos a menos", a recompra da JPACK foi comprada e recebida, e o pedido seguia
+// PRESO na "Separação completa" e no "Produto entregue" — o item original esperava um recebimento que
+// nunca viria; 104227 e 103769 presos pelo mesmo motivo com "sem recompra"). A regra v218 fica de pé:
+// conferência com zero NÃO conta como recebido. O que muda: zero + DECISÃO HUMANA tomada em "Recebidos
+// a menos" deixa de SEGURAR o pedido — 'recompra' (quem segura passa a ser a solicitação nova, que
+// nasce 'solicitado' e só libera no recebimento dela) ou 'sem_recompra' (decidido que não se compra de
+// novo). 'incluir_pc' continua segurando (a chegada soma no recebFisicoQtd) e a decisão automática do
+// Sistema não entra (só nasce sem pedido descoberto). Mesma régua no motor, no detalhe da trava e no
+// Acompanhamento — divergência entre eles é bug.
+// A decisão vale POR PEDIDO (revisão independente 03/12): só deixa de segurar o pedido que estava no
+// RATEIO do faltante quando a decisão foi tomada, e na quantidade que ele tem hoje no item — pedido que
+// entrou depois no mesmo item (Complementar) ou que aumentou a quantidade não herda a decisão; avulsa
+// e anestésico (fora do rateio) seguem como antes.
+// v286 — (a) a conciliação financeira não muda mais o resultado (zero no físico segue zero, item 4);
+// (b) COMPRA DIVIDIDA em 2 fornecedores (compra.splitCompra): as duas partes guardam a origem INTEIRA
+// do item e o rateio de cada parte fica limitado à FATIA que ela comprou (item 1) — pedido que o rateio da
+// parte deu como coberto (sem quinhão no faltante) não é segurado por ela depois de haver decisão,
+// inclusive a automática; pedido com quinhão no faltante exige a decisão de pessoa.
+function _recebZeroDecidido(li, orderId, lis){
+  var c=li&&li.compra;
+  if(!c || c.recebFisicoEm==null) return false;
+  var q=parseFloat(c.recebFisicoQtd); if(!(q<=0)) return false;
+  var r=c.recebFaltanteRes;
+  var humana=!!(r && (r.por!=='Sistema') && (r.acao==='recompra' || r.acao==='sem_recompra'));
+  var oid=String(orderId), f=c.recebFaltante, qA=0, qO=0;
+  ((f&&f.aloc)||[]).forEach(function(a){ if(a && String(a.orderId)===oid) qA+=(parseFloat(a.qtd)||0); });
+  // compra dividida (pela marca OU pela estrutura — parte estornada e recomprada perde a marca): com o
+  // faltante registrado, o pedido SEM quinhão nesta parte está coberto pela outra — não espera decisão alheia.
+  var dividida=_lcDivididaEm(li, lis);
+  if(dividida){ if(!f) return false; return (qA>0) ? humana : true; }
+  if(!humana || !(qA>0)) return false;
+  (li.origem||[]).forEach(function(og){ if(og && String(og.orderId)===oid) qO+=(parseFloat(og.qtd)||0); });
+  return qA>=qO-0.001;
+}
+// v287 — ORDEM DO DONO 03/12 (regra da entrega a menos). "Se foi solicitada compra vinculada a um
+// pedido, é sinal de que precisa daquele frasco": o pedido que a distribuição do recebimento deixou
+// DESCOBERTO fica seguro até a decisão em "Recebidos a menos" — também na entrega PARCIAL (antes só o
+// zero segurava; o parcial contava como recebido para todos os pedidos da origem e só gerava alerta).
+//   sem decisão (ou só a automática do Sistema) ........ segura
+//   "Incluir no pedido" (vai chegar em outro PC) ....... segura até a chegada (a chegada abate o quinhão)
+//   recompra ........................................... não segura aqui: quem segura é a solicitação nova
+//   substituir ......................................... não segura aqui: com substituta a comprar, segura a solicitação dela
+//     (a substituição é gravada com acao 'sem_recompra' [tinha estoque] ou 'recompra' [substituta solicitada]
+//      + o campo sub — _rmEhSub: forma que a versão anterior também entende; ver _rmSubstituirConfirmar)
+//   sem recompra / restante recebido ................... não segura
+// Pedido COBERTO pela distribuição (ex.: solicitado 20, comprado 40, chegou 30) e compra sem vínculo com
+// pedido (avulsa/estoque/anestésico) nunca entram: só conta quem tem quinhão no rateio (recebFaltante.aloc).
+// Pedido que já saiu fisicamente não é segurado (resolvido de fato — mesma régua v175/v257).
+// Zero no físico continua na régua própria (_recebItemConta + _recebZeroDecidido).
+// CONTRATO (revisão independente 03/12, lição v233/v245): o resultado sai em campo PRÓPRIO do motor
+// (menosOk), exigido só para AVANÇAR — travas da "Separação completa" e do "Produto entregue" e o selo
+// automático. As rotinas de retorno automático (_comprasRegrideSeSolicAberta, _autoEstoqueSolicitado e
+// os heals em varredura) continuam lendo recebidoOk e NÃO enxergam este campo: status já dado nunca
+// cai por causa da regra nova, nem em massa na subida, nem em laço com aba de versão anterior.
+function _recebMenosQtdPedido(c, orderId){
+  var q=0, f=c&&c.recebFaltante, oid=String(orderId);
+  ((f&&f.aloc)||[]).forEach(function(a){ if(a && String(a.orderId)===oid) q+=(parseFloat(a.qtd)||0); });
+  return +q.toFixed(4);
+}
+function _recebMenosSegura(li, orderId, lis, o){
+  var c=li&&li.compra;
+  if(!c || !c.recebFaltante) return false;
+  if(!_recebItemConta(c)) return false; // zero no físico / não recebido: régua própria
+  if(_rmSoDifNota(c)) return false; // físico completo: diferença só de nota
+  if(!(_recebMenosQtdPedido(c, orderId)>0.0001)) return false; // pedido coberto pela distribuição
+  if(o && typeof _expSaiu==='function' && _expSaiu(o)) return false; // já saiu fisicamente
+  var r=c.recebFaltanteRes;
+  if(!r || r.por==='Sistema') return true; // decisão automática só nasce sem pedido descoberto — não vale como decisão de pessoa
+  if(r.acao==='incluir_pc') return true; // aguarda a chegada no outro pedido de compra
+  return false;
+}
+// v287 — "há decisão tomada?" para as telas de Recebidos a menos (revisão independente 03/12): a decisão
+// AUTOMÁTICA do Sistema só vale quando nenhum pedido ficou descoberto. Registro antigo com a decisão
+// automática e pedido no rateio (a origem mudou entre o físico e a conciliação) volta a pedir decisão de
+// pessoa — sem isto o pedido ficaria seguro pelo motor e a sub-aba diria "nada a decidir".
+function _rmDecidido(c){
+  var r=c&&c.recebFaltanteRes; if(!r) return false;
+  if(r.por==='Sistema'){
+    var f=c.recebFaltante;
+    if(((f&&f.aloc)||[]).some(function(a){ return a && (parseFloat(a.qtd)||0)>0.0001 && !_solEhPseudo(a.orderId); })) return false;
+  }
+  return true;
+}
+// a decisão é uma SUBSTITUIÇÃO de embalagem? (2ª revisão independente 03/12: a decisão é gravada com a
+// acao que a versão anterior já conhece — 'sem_recompra' quando a substituta tinha estoque, 'recompra'
+// quando foi solicitada — e o detalhe em campo próprio. Aba da versão anterior aberta na hora da subida
+// lê uma decisão válida e não entra em laço de status com esta versão.)
+function _rmEhSub(r){ return !!(r && r.sub && r.sub.itemId!=null); }
+// pedido que já saiu fisicamente (existe e _expSaiu): não precisa mais do frasco. O quinhão dele no
+// faltante é falta de ESTOQUE (regra de 11/09: o que chega repõe o estoque) — não pede decisão, não
+// gera recompra presa a ele e não recebe saldo devolvido (regra v131: quem já saiu não solicita compra).
+// RÉGUA = _expSaiu, a mesma de _lcSaidaDe, _recebMenosSegura e da guarda do Estoque (4ª revisão
+// independente 03/12): "Entregue Parcial" é entrega parcial de VOLUMES de pedido TOTALMENTE enviado (v131;
+// nasce da confirmação de entrega por rastreio) e vale como enviado (ordem do dono de 13/10, v248). O que
+// ainda tem produto a sair é "Envio Parcial", que nunca entrou em _expSaiu e continua sendo segurado.
+function _lcJaSaiu(orderId){
+  if(_solEhPseudo(orderId)) return false;
+  var o=(orders||[]).find(function(x){ return String(x.id)===String(orderId); });
+  return !!(o && typeof _expSaiu==='function' && _expSaiu(o));
+}
+// estado da decisão em texto curto (rótulos de tela)
+function _rmEstadoCurto(c){
+  var r=c&&c.recebFaltanteRes;
+  if(!_rmDecidido(c)) return 'decidir em Recebidos a menos';
+  return _rmEhSub(r) ? _rmSubRotuloCurto(r) : r.acao==='recompra' ? '↪ re-solicitado' : r.acao==='incluir_pc' ? ('📦 aguarda no '+(r.pcNumero||'PC')) : r.acao==='restante_recebido' ? '📦 restante recebido' : '✕ sem recompra';
+}
+// falta DESTE pedido na linha do item recebido só no físico (antes só a linha conciliada mostrava)
+function _rmMeuFaltHtml(c, s, it){
+  try{
+    if(!c || !s || !c.recebFaltante || _rmSoDifNota(c)) return '';
+    var q=_recebMenosQtdPedido(c, s.orderId); if(!(q>0.0001)) return '';
+    return '<br><span style="color:var(--st-bad-tx);font-size:10.5px;font-weight:700" title="A distribuição do recebimento a menos (por data de saída) deixou ESTE pedido descoberto">⚠ faltaram '+q.toLocaleString('pt-BR')+' '+escapeHtml((it&&it.unidade)||'')+' DESTE pedido</span>'+
+      '<br><span style="color:var(--st-mid-tx);font-size:10px">'+escapeHtml(_rmEstadoCurto(c))+'</span>';
+  }catch(_e){ return ''; }
+}
+// v287 — DATA DE SAÍDA do pedido para a distribuição (ordem do dono 03/12: "distribuir em ordem de data
+// da saída, atender as que têm que sair antes primeiro"; confirmado: "data de saída é a previsão de
+// envio" — campo previsao, que já carrega a data manual do urgente/programado). Empate: data do pedido.
+// Ordem das classes: pedido em aberto com previsão < em aberto sem previsão < pedido que JÁ SAIU (não
+// precisa mais do frasco: o que chega repõe o estoque — regra de 11/09; sem isto ele consumiria o
+// recebido e deixaria travado o pedido que ainda vai sair) < avulsa/anestésico (estoque) < pedido inexistente.
+function _lcSaidaDe(og){
+  if(!og || _solEhPseudo(og.orderId)) return 'C';
+  var o=(orders||[]).find(function(x){ return String(x.id)===String(og.orderId); });
+  if(!o) return 'D';
+  var p=String(o.previsao||'').slice(0,10), d=String(o.d1||'').slice(0,10);
+  var ok=function(s){ return s.length===10 && s.charAt(4)==='-' && s.charAt(7)==='-' && !isNaN(parseInt(s.slice(0,4),10)); };
+  var saiu=(typeof _expSaiu==='function' && _expSaiu(o));
+  return (saiu?'B':'A')+(ok(p)?p:'9999-12-29')+'|'+(ok(d)?d:'9999-12-31');
+}
+// chave ESTÁVEL (data do pedido — a mesma da v286) para PARTICIONAR a demanda entre as partes de uma
+// compra dividida: as fatias das duas partes precisam nascer da MESMA ordem, e a previsão de envio é
+// editável (revisão independente 03/12: fatias calculadas em dias diferentes liberavam pedido sem nada
+// ter chegado). A data de saída decide só quem recebe primeiro DENTRO da fatia.
+function _lcD1Estavel(og){
+  if(_solEhPseudo(og.orderId)) return '9999-12-30';
+  var o=(orders||[]).find(function(x){ return String(x.id)===String(og.orderId); });
+  return (o&&o.d1)||'9999-12-31';
+}
 // v200 — DETALHE do que segura um lado (pedido do dono 07/08: a trava do "Produto entregue" dizia
 // só "Ativos: pendente" — agora lista ITEM A ITEM o que falta e em que pé está). Espelha fielmente
 // a varredura do _ladoComprasEstado acima; qualquer divergência entre os dois é bug.
 function _ladoComprasPendentes(o, tipo){
-  var out=[];
+  var out=[], _rcVistas=[]; // v286 — linha de recompra é citada uma vez (duas solicitações do pedido apontam para ela)
   var solics=_solTodasSolic(o.id, tipo).filter(function(s){ return (s.itens||[]).length; });
   var fmtIt=function(it){ return (it.codigo?it.codigo+' ':'')+(it.nome||'?')+' ('+((parseFloat(it.qtd)||0).toLocaleString('pt-BR'))+' '+(it.unidade||'')+')'; };
   solics.forEach(function(s){
@@ -18980,7 +19424,7 @@ function _ladoComprasPendentes(o, tipo){
       var lis=_lcPartesDoItem(l, it.itemId);
       if(!lis.length){ out.push('• '+fmtIt(it)+' — sem par na lista '+cod+' (avisar o suporte)'); return; }
       // v257 — espelha o motor: quinhão resolvido não segura; vínculo falso ('fora') segura e diz o remédio
-      var _qn=_lcQuinhaoPartes(lis, s.orderId);
+      var _qn=_lcQuinhaoPartes(_lcPartesQuinhao(lis, s), s.orderId);
       if(_qn.t==='resolvido') return;
       if(_qn.t==='fora'){
         if(!(typeof _expSaiu==='function' && _expSaiu(o))) out.push('• '+fmtIt(it)+' — FORA DA LISTA '+cod+' (vínculo inconsistente): use "Devolver à fila" no Acompanhamento para entrar na próxima lista');
@@ -18988,11 +19432,22 @@ function _ladoComprasPendentes(o, tipo){
       }
       lis.forEach(function(li){
         if(li.naoComprado) return; // resolvido sem compra — não segura
+        if(_lcParteNaoConcerne(li, s.orderId, lis)) return; // v286 — espelha o motor
+        var _rot=fmtIt(it);
+        if(li.recompra){
+          if(_rcVistas.indexOf(li)>=0) return; _rcVistas.push(li);
+          var _qR=0; (li.origem||[]).forEach(function(og){ if(og && String(og.orderId)===String(s.orderId)) _qR+=(parseFloat(og.qtd)||0); });
+          _rot=fmtIt({codigo:li.codigo||it.codigo, nome:li.nome||it.nome, qtd:_qR, unidade:li.unidade||it.unidade});
+        }
         if(!li.compra || !li.compra.comprado || li.compraParcial){
-          out.push('• '+fmtIt(it)+(li.compraParcial?' — COMPRA PARCIAL (estornar e comprar o total)':' — aguardando COMPRA')+' · lista '+cod);
-        } else if(!(li.compra.recebido || _recebFisicoConta(li.compra))){ // v213 — espelha o motor: físico conta como recebido; v218 — qtd zero não conta
+          out.push('• '+_rot+(li.compraParcial?' — COMPRA PARCIAL (estornar e comprar o total)':' — aguardando COMPRA')+' · lista '+cod);
+        } else if(!(_recebItemConta(li.compra) || _recebZeroDecidido(li, s.orderId, lis))){ // v285 — zero com decisão tomada não segura; v213 — espelha o motor: físico conta como recebido; v218 — qtd zero não conta
           var pc=li.compra.pedidoCompraId?(pedidosCompra||[]).find(function(p){ return p&&p.id===li.compra.pedidoCompraId; }):null;
-          out.push('• '+fmtIt(it)+' — comprado'+(li.compra.fornecedorNome?' de '+li.compra.fornecedorNome:'')+(pc&&pc.numero?' ('+pc.numero+')':'')+' — aguardando RECEBIMENTO');
+          out.push('• '+_rot+' — comprado'+(li.compra.fornecedorNome?' de '+li.compra.fornecedorNome:'')+(pc&&pc.numero?' ('+pc.numero+')':'')+' — aguardando RECEBIMENTO');
+        } else if(_recebMenosSegura(li, s.orderId, lis, o)){ // v287 — espelha o motor (menosOk): entrega a menos com este pedido descoberto
+          var _rM=li.compra.recebFaltanteRes, _qM=_recebMenosQtdPedido(li.compra, s.orderId);
+          var _txM='• '+_rot+' — RECEBIDO A MENOS: faltam '+_qM.toLocaleString('pt-BR')+' '+(li.unidade||it.unidade||'')+' para este pedido — '+((_rM&&_rM.acao==='incluir_pc')?('aguardando a chegada no '+(_rM.pcNumero||'outro pedido de compra')+' (se não vier, use "Trocar decisão" em Recebidos a menos)'):'DECIDIR em Solicitação de Compra › Recebidos a menos (recompra, substituição, outro pedido de compra ou sem recompra)');
+          if(out.indexOf(_txM)<0) out.push(_txM); // duas solicitações do mesmo item não repetem a linha
         }
       });
     });
@@ -19089,23 +19544,25 @@ function _healComprasRecebFisico(){
     (pedidosCompra||[]).forEach(function(pc){
       if(!pc || !pc.recebFisico || !Array.isArray(pc.recebFisico.itens)) return;
       pc.recebFisico.itens.forEach(function(ri){
-        if(!ri || !(parseFloat(ri.qtd)>0)) return;
+        // v286 — ordem do dono 03/12 (item 6): conferência com ZERO também é reconstruída — antes o item
+        // voltava a "aguardando recebimento" e sumia de "Recebidos a menos" (o registro do faltante é
+        // refeito logo abaixo; a decisão, se existia na linha perdida, precisa ser tomada de novo).
+        var _qRi=ri?parseFloat(ri.qtd):NaN;
+        if(!ri || isNaN(_qRi) || _qRi<0) return;
         var l=(listasCompra||[]).find(function(x){ return x && x.id===ri.listaId; });
         var it=l?_lcItemByRef(l, ri.ref):null;
         var c=it&&it.compra; if(!c) return;
         if(String(c.pedidoCompraId||'')!==String(pc.id)) return; // o carimbo pertence a ESTE PC
         if(c.recebFisicoEm!=null || c.recebido || c.naoComprado) return; // já carimbado / estado final
+        if(_qRi<=0){ // (revisão) o zero reabre decisão — só sobre carga confirmada e compra anterior à conferência
+          if(typeof _sepCarregadaOk!=='undefined' && !_sepCarregadaOk.listasCompra) return;
+          if(c.compradoEm && pc.recebFisico.em && c.compradoEm>pc.recebFisico.em) return;
+        }
         c.recebFisicoQtd=parseFloat(ri.qtd)||0; c.recebFisicoEm=pc.recebFisico.em||Date.now(); c.recebFisicoPor=pc.recebFisico.por||'';
         _rec++;
       });
     });
     if(_rec){ console.log('[v263] heal receb-físico: '+_rec+' carimbo(s) por item reconstruído(s) do PC (anti-clobber)'); try{ saveData(); }catch(_e){} }
-    var oids={};
-    (pedidosCompra||[]).forEach(function(pc){
-      if(!pc || !pc.recebFisico) return;
-      try{ _pcItens(pc).forEach(function(x){ (x.it.origem||[]).forEach(function(og){ oids[og.orderId]=1; }); }); }catch(_e){}
-    });
-    Object.keys(oids).forEach(function(oid){ try{ _reavaliarComprasPedido(oid); }catch(_e){} });
     // v218 — heal retroativo dos FALTANTES do físico (caso PC-047/GAROPABA 0 de 60, 26/08): itens
     // conferidos fisicamente A MENOS antes desta versão nunca registraram recebFaltante — não
     // apareciam em "Recebidos a menos". Registra UMA vez (só quem não tem registro; a conciliação
@@ -19120,6 +19577,13 @@ function _healComprasRecebFisico(){
         try{ _rcbRegistrarFaltante(l, it, qF, c.recebFisicoEm); _healFalt++; }catch(_e){}
       });
     });
+    // v287 — a reavaliação dos pedidos passou para DEPOIS do registro dos faltantes (acima)
+    var oids={};
+    (pedidosCompra||[]).forEach(function(pc){
+      if(!pc || !pc.recebFisico) return;
+      try{ _pcItens(pc).forEach(function(x){ (x.it.origem||[]).forEach(function(og){ oids[og.orderId]=1; }); }); }catch(_e){}
+    });
+    Object.keys(oids).forEach(function(oid){ try{ _reavaliarComprasPedido(oid); }catch(_e){} });
     if(_healFalt){ try{ _rmFaltCache.map=null; }catch(_e){} try{ _rmAtualizaBadge(); }catch(_e){} saveData(); }
   }catch(_e){}
 }
@@ -19193,7 +19657,7 @@ function _reavaliarComprasPedido(orderId){
         }
       }
     });
-    if(est.ativo.definido && est.embalagem.definido && est.ativo.recebidoOk && est.embalagem.recebidoOk)
+    if(est.ativo.definido && est.embalagem.definido && est.ativo.recebidoOk && est.embalagem.recebidoOk && est.ativo.menosOk!==false && est.embalagem.menosOk!==false) // v287 — não sela com pedido descoberto na entrega a menos
       _setComprasStatusNovo(o,'Produto entregue','tudo recebido nos dois lados');
     return;
   }
@@ -19282,7 +19746,7 @@ function openComprarModal(listaId, idx){
   // vem das cotações — mesma regra v160 da compra normal). Edição de compra registrada não divide.
   _cmpDualReset();
   var _dualBtn=document.getElementById('cmp-dual-btn');
-  if(_dualBtn) _dualBtn.style.display=(!cmp.comprado && (it.cotacoes||[]).length>=2)?'':'none';
+  if(_dualBtn) _dualBtn.style.display=(!cmp.comprado && (it.cotacoes||[]).length>=2 && !(it.splitDe!=null && it.splitDe!==''))?'':'none'; // v286 — linha-irmã não divide de novo
   document.getElementById('comprar-modal').classList.add('open');
 }
 function closeComprarModal(){ document.getElementById('comprar-modal').classList.remove('open'); _cmpListaId=null; _cmpItemIdx=null; _cmpModoCorrecao=false; _cmpDualReset(); }
@@ -19303,6 +19767,8 @@ function _cmpDualToggle(){
   var l=(listasCompra||[]).find(function(x){ return x.id===_cmpListaId; }); if(!l) return;
   var it=_lcItemByRef(l, _cmpItemIdx); if(!it) return;
   if(it.compra&&it.compra.comprado){ alert('Este item já está comprado — a divisão em 2 fornecedores é só para compra nova.'); return; }
+  if(it.splitDe!=null && it.splitDe!==''){ alert('Esta linha já é parte de outra (2º fornecedor ou recompra) — não pode ser dividida de novo. Compre de um fornecedor só.'); return; }
+  if((l.itens||[]).some(function(x){ return x && x!==it && !x.recompra && it.itemId!=null && it.itemId!=='' && String(x.splitDe||'')===String(it.itemId); })){ alert('Este item já foi dividido em 2 fornecedores (a linha do 2º fornecedor existe nesta lista) — não pode ser dividido de novo. Compre esta parte de um fornecedor só.'); return; }
   var sec=document.getElementById('cmp-dual-sec'); if(!sec) return;
   if(_cmpDualAtivo()){ _cmpDualReset(); return; }
   var esc=_cotItemEscolhida(it);
@@ -19339,6 +19805,109 @@ function _lcPartesDoItem(l, itemId){
   if(itemId==null||itemId==='') return [];
   return (l&&l.itens||[]).filter(function(x){ return x && (String(x.itemId)===String(itemId) || String(x.splitDe||'')===String(itemId)); });
 }
+// v286 — LINHAS-IRMÃS de um item de lista (2º fornecedor "~2", recompra "~rN") apontam para o item de
+// origem por splitDe. Toda solicitação nascida de uma linha-irmã leva o id e o nome do INSUMO de origem
+// (antes a devolução/recompra de uma parte 2 nascia com o id "X~2" e o nome "— 2º fornecedor").
+function _lcItemIdBase(it){ return (it && it.splitDe!=null && it.splitDe!=='') ? it.splitDe : (it?it.itemId:null); }
+function _lcNomeBase(l, it){
+  if(!it) return '';
+  if(it.splitDe==null || it.splitDe==='') return it.nome||'';
+  var b=(l&&l.itens||[]).find(function(x){ return x && String(x.itemId)===String(it.splitDe); });
+  return b ? (b.nome||'') : String(it.nome||'').replace(/ — (2º fornecedor|recompra)$/,'');
+}
+// v286 — REGRA DO DONO 03/12 ("se faltou e foi solicitado recompra, a trava passa a ser medida pela
+// recompra; se chegar, destrava"): item já conferido A MENOS está fisicamente encerrado — demanda nova
+// do mesmo insumo nesta lista entra em LINHA PRÓPRIA de recompra (cotada, comprada e recebida à parte).
+function _lcItemFechadoComFalta(it){
+  var c=it&&it.compra;
+  return !!(c && c.comprado && (c.recebFisicoEm!=null || c.recebido) && (typeof _rmQtdFaltante==='function') && _rmQtdFaltante(c)>0);
+}
+// A linha de recompra só diz respeito aos pedidos da PRÓPRIA origem: os outros pedidos do item original
+// não esperam por ela (as partes do 2º fornecedor continuam valendo para todos, como desde a v186).
+function _lcParteNaoConcerne(li, orderId, lis){
+  if(!li) return false;
+  var oid=String(orderId);
+  var naOrigem=function(p){ return (p.origem||[]).some(function(og){ return og && String(og.orderId)===oid; }); };
+  if(li.recompra) return !naOrigem(li);
+  // espelho (revisão v286): pedido que NÃO está na origem da parte original e está na origem de uma linha de
+  // recompra do mesmo item entrou só pela recompra — o item original (de outros pedidos) não o segura.
+  if(!lis || naOrigem(li)) return false;
+  return lis.some(function(p){ return p && p!==li && p.recompra && naOrigem(p); });
+}
+// Só para os rótulos por SOLICITAÇÃO (Acompanhamento e status da linha): a linha de recompra pertence à
+// solicitação que a gerou (origem.solicId); a solicitação original do mesmo pedido continua mostrando o
+// item dela ("Recebido a menos"). A TRAVA do pedido não usa isto — segue por pedido (_lcParteNaoConcerne).
+function _lcParteNaoConcerneSolic(li, s, lis){
+  if(!li || !s) return false;
+  if(!li.recompra){
+    // a solicitação que GEROU uma linha de recompra é medida só por ela
+    if((lis||[]).some(function(p){ return p && p.recompra && (p.origem||[]).some(function(og){ return og && og.solicId!=null && String(og.solicId)===String(s.id); }); })) return true;
+    return false; // (2ª revisão) sem o vínculo gravado, a solicitação é medida pelo item original — "fora"/"resolvido" continuam aparecendo
+  }
+  if(_lcParteNaoConcerne(li, s.orderId)) return true;
+  var ogs=(li.origem||[]).filter(function(og){ return og && String(og.orderId)===String(s.orderId); });
+  if(!ogs.length || ogs.some(function(og){ return og.solicId==null; })) return false; // sem o vínculo gravado: vale por pedido
+  return !ogs.some(function(og){ return String(og.solicId)===String(s.id); });
+}
+// item que é PARTE de compra dividida em 2 fornecedores (linha de recompra nunca é)
+// (um só predicado, pela RELAÇÃO entre as linhas — duas linhas com o mesmo itemId não são "divididas")
+function _lcDivididaEm(it, lis){
+  if(!it || it.recompra) return false;
+  if(it.compra && it.compra.splitCompra) return true;
+  if(it.splitDe!=null && it.splitDe!=='') return true;
+  if(it.itemId==null || it.itemId==='') return false;
+  return (lis||[]).some(function(p){ return p && p!==it && !p.recompra && !p.naoComprado && String(p.splitDe||'')===String(it.itemId); });
+}
+function _lcEhDividida(l, it){ return _lcDivididaEm(it, it ? _lcPartesDoItem(l, _lcItemIdBase(it)) : []); }
+// partes de compra dividida (sem recompra e sem "não comprado") e o TAMANHO de cada uma: o que comprou ou,
+// se ainda não comprou (estornada), o que lhe cabe comprar
+function _lcPartesDivisao(l, it){ return _lcPartesDoItem(l, _lcItemIdBase(it)).filter(function(p){ return p && !p.recompra && !p.naoComprado; }); }
+function _lcTamanhoParte(p){ var c=p&&p.compra; return (c && c.comprado) ? (parseFloat(c.qtdComprada)||0) : (parseFloat(p&&p.qtdTotal)||0); }
+// achado 1 da 2ª revisão — DEMANDA da família: as origens das partes divergem (o Complementar soma só na
+// linha-base); a fatia é calculada sobre uma demanda única (por pedido, a maior quantidade entre as partes).
+function _lcDemandaFamilia(l, it){
+  var mapa={}, ordem=[];
+  _lcPartesDivisao(l, it).forEach(function(p){ (p.origem||[]).forEach(function(og){
+    if(!og) return; var k=String(og.orderId), q=parseFloat(og.qtd)||0;
+    if(!mapa[k]){ mapa[k]={orderId:og.orderId, orderNum:og.orderNum, qtd:q}; ordem.push(mapa[k]); }
+    else if(q>mapa[k].qtd) mapa[k].qtd=q;
+  }); });
+  return ordem;
+}
+// partes sobre as quais se mede o QUINHÃO de uma solicitação: a que gerou linha de recompra enxerga tudo;
+// as demais são medidas pelo item original (vínculo "fora" ou "resolvido" não se desfaz por existir recompra)
+function _lcPartesQuinhao(lis, s){
+  if(s && (lis||[]).some(function(p){ return p && p.recompra && (p.origem||[]).some(function(og){ return og && og.solicId!=null && String(og.solicId)===String(s.id); }); })) return lis;
+  var base=(lis||[]).filter(function(p){ return p && !p.recompra; });
+  return base.length ? base : lis;
+}
+// linha de recompra cujas origens DESTE pedido vieram todas de solicitação criada depois do corte (selo do lado)
+function _lcRecompraPosCorte(li, orderId, cutTs){
+  if(!li || !li.recompra || !cutTs) return false;
+  var ogs=(li.origem||[]).filter(function(og){ return og && String(og.orderId)===String(orderId); });
+  if(!ogs.length) return false;
+  return ogs.every(function(og){ if(og.solicId==null) return false; var sx=(solicitacoesCompra||[]).find(function(x){ return x && String(x.id)===String(og.solicId); }); return !!(sx && (sx.criadoEm||0)>cutTs); });
+}
+// id do INSUMO a partir do id de uma linha de lista (tira os sufixos de linha-irmã)
+function _lcIdInsumo(id){ return String(id==null?'':id).replace(/(~2|~r\d+)+$/,''); }
+// v286 — FATIA da demanda que cabe a UMA parte de compra dividida em 2 fornecedores: a demanda do item
+// (origem, já ordenada por D1) é consumida pelas partes na ordem parte 1 → parte 2, cada uma até a
+// quantidade que comprou. Devolve [{orderId, orderNum, qtd}] só com o que é desta parte.
+function _lcFatiaDaParte(l, it, ordem, qc){
+  // partes pela ESTRUTURA (dado antigo tem parte sem a marca; parte estornada mantém o lugar e o tamanho dela)
+  var partes=_lcPartesDivisao(l, it);
+  partes.sort(function(a,b){ var sa=(a.splitDe!=null&&a.splitDe!=='')?1:0, sb=(b.splitDe!=null&&b.splitDe!=='')?1:0; return (sa-sb) || String(a.itemId).localeCompare(String(b.itemId)); });
+  var pos=partes.indexOf(it); if(pos<0) return ordem;
+  var pular=0; for(var i=0;i<pos;i++) pular+=_lcTamanhoParte(partes[i]);
+  var cabe=parseFloat(qc)||0, out=[];
+  (ordem||[]).forEach(function(og){
+    var q=parseFloat(og.qtd)||0; if(q<=0) return;
+    var p=Math.min(q,pular); pular=+(pular-p).toFixed(4); q=+(q-p).toFixed(4);
+    var u=Math.min(q,cabe); cabe=+(cabe-u).toFixed(4);
+    if(u>0) out.push({orderId:og.orderId, orderNum:og.orderNum, qtd:u});
+  });
+  return out;
+}
 // v257 — QUINHÃO DE UM PEDIDO nas partes de um item de lista (regra do dono 03/11, caso 103687/
 // lista 25: a reativação v169 descartava em silêncio as origens de outros pedidos — o pedido ficava
 // "vinculado à lista sem estar nela"). Responde: {t:'vivo'} (pedido na origem de alguma parte),
@@ -19359,6 +19928,8 @@ function _lcResolucaoLbl(r){
   return m[(r&&r.ncResolucao)||'']||'Não comprado';
 }
 function _salvarCompraDual(l, it){
+  if(it && it.splitDe!=null && it.splitDe!==''){ alert('Esta linha já é parte de outra (2º fornecedor ou recompra) — não pode ser dividida de novo.'); return; }
+  if(it && (l.itens||[]).some(function(x){ return x && x!==it && !x.recompra && it.itemId!=null && it.itemId!=='' && String(x.splitDe||'')===String(it.itemId); })){ alert('Este item já foi dividido em 2 fornecedores — não pode ser dividido de novo.'); return; }
   var esc=_cotItemEscolhida(it);
   if(!esc){ alert('A compra em 2 fornecedores usa a cotação escolhida como fornecedor 1 — cote o item primeiro.'); return; }
   var i2=parseInt(document.getElementById('cmp2-fornec').value,10);
@@ -19391,6 +19962,8 @@ function _salvarCompraDual(l, it){
   it2.qtdTotal=(T-q1>0.0001)?(T-q1):q2;
   it2.escolhida=i2;
   delete it2.compraParcial;
+  var _divAbaixo=(q1+q2) < T-0.0001;
+  if(_divAbaixo) it2.compraParcial=true; // v286 — regra v257 também na compra dividida: comprado abaixo do solicitado conta como NÃO comprado até resolver o restante
   it2.compra={ fornecedorId:f2?f2.id:(c2.fornecedorId||null), fornecedorNome:f2nome, qtdComprada:q2, precoPago:p2, nf:'', comprado:true, compradoEm:agora, compradoPor:quem, splitCompra:true };
   try{ var _pc2=_pcAbertoDoFornecedor(f2?f2.id:(c2.fornecedorId||null), f2nome); it2.compra.pedidoCompraId=_pc2.id; }catch(_e){}
   // parte 1 = a própria linha, com a compra do fornecedor escolhido
@@ -19403,7 +19976,8 @@ function _salvarCompraDual(l, it){
   _atualizaStatusLista(l);
   (it.origem||[]).forEach(function(og){ try{ _reavaliarComprasPedido(og.orderId); }catch(_e){} });
   closeComprarModal(); renderListaCompra(); saveData();
-  alert('✓ Compra dividida registrada:\n\n• '+f1nome+': '+q1.toLocaleString('pt-BR')+' '+(it.unidade||'')+' × '+fmtMoney(p1)+'\n• '+f2nome+': '+q2.toLocaleString('pt-BR')+' '+(it.unidade||'')+' × '+fmtMoney(p2)+'\n\nCada parte entrou no pedido de compra do seu fornecedor (NF e recebimento separados, como qualquer compra).');
+  alert('✓ Compra dividida registrada:\n\n• '+f1nome+': '+q1.toLocaleString('pt-BR')+' '+(it.unidade||'')+' × '+fmtMoney(p1)+'\n• '+f2nome+': '+q2.toLocaleString('pt-BR')+' '+(it.unidade||'')+' × '+fmtMoney(p2)+'\n\nCada parte entrou no pedido de compra do seu fornecedor (NF e recebimento separados, como qualquer compra).'
+    +(_divAbaixo?('\n\n⚠ COMPRADO A MENOS: '+(q1+q2).toLocaleString('pt-BR')+' de '+T.toLocaleString('pt-BR')+' '+(it.unidade||'')+' solicitados. A linha do 2º fornecedor fica como COMPRA PARCIAL (conta como NÃO comprado no status) até completar a quantidade ou resolver o restante.'):''));
 }
 // v165 — 🔓 CORRIGIR compra registrada (SÓ ADMIN, pedido do dono 20/07): destrava qtd/preço para
 // correção SEM alterar a data da compra (compradoEm original preservado — estornar+recomprar geraria
@@ -19691,7 +20265,7 @@ async function _gpReceberConfirmar(){
       if(ca.recebFisicoEm==null){ ca.recebFisicoEm=now; ca.recebFisicoPor=(currentUser&&currentUser.name)||''; }
       (ra.chegadas=ra.chegadas||[]).push({ pcId:pc.id, pcNumero:pc.numero||'', qtd:q, em:now, por:(currentUser&&currentUser.name)||'' });
       var sobra=q;
-      (fa.aloc||[]).forEach(function(og){
+      (fa.aloc||[]).filter(Boolean).sort(function(x,y){ return (_lcJaSaiu(x.orderId)?1:0)-(_lcJaSaiu(y.orderId)?1:0); }).forEach(function(og){ // v287 — quem ainda vai sair recebe primeiro (ordem estável do rateio no resto)
         if(sobra<=0) return;
         var oq=parseFloat(og.qtd)||0; if(oq<=0) return;
         var usa=Math.min(oq,sobra); og.qtd=+(oq-usa).toFixed(4); sobra=+(sobra-usa).toFixed(4);
@@ -20240,7 +20814,7 @@ function _pcXmlAplicar(txt){
     // v207 — o MESMO insumo pode ter memória p/ VÁRIOS cProd deste fornecedor (KIT frasco+válvula,
     // caso Magic Skin 11/08; ou o mesmo produto em linhas separadas): casa TODAS as partes de uma
     // vez — antes só a primeira era vinculada e o resto caía na sobra.
-    var ms=xitens.filter(function(x){ return !x._usado && x.cod && _mem[String(x.cod)] && String(_mem[String(x.cod)].insumoId)===String(r.itemId); });
+    var ms=xitens.filter(function(x){ return !x._usado && x.cod && _mem[String(x.cod)] && String(_mem[String(x.cod)].insumoId)===_lcIdInsumo(r.itemId); });
     if(!ms.length) return;
     if(ms.length===1){
       var m=ms[0];
@@ -20367,40 +20941,66 @@ function _rcbRegistrarFaltante(l, it, qtdRecebida, now){
   if(!(qc>0) || qr>=qc-0.001) return; // chegou tudo (ou a mais) — nada a registrar
   var falta=+(qc-qr).toFixed(4);
   // rateio do RECEBIDO por D1 (pseudo/estoque por último — pedidos têm prioridade, regra do dono)
-  var d1De=function(og){ if(_solEhPseudo(og.orderId)) return '9999-12-30'; var o=(orders||[]).find(function(x){ return String(x.id)===String(og.orderId); }); return (o&&o.d1)||'9999-12-31'; };
-  var ordem=(it.origem||[]).slice().sort(function(a,b){ return d1De(a).localeCompare(d1De(b)); });
-  var resta=qr, aloc=[], estoqueFalta=0;
+  var d1De=_lcSaidaDe; // v287 — distribuição pela DATA DE SAÍDA (previsão de envio; empate pela data do pedido), não mais pela data do pedido
+  var ordem=(it.origem||[]).filter(Boolean).sort(function(a,b){ return d1De(a).localeCompare(d1De(b)); });
+  var resta=qr, aloc=[], estoqueFalta=0, saiuF=[]; // v287 — saiuF: quinhão de pedido que já saiu (vira falta de estoque)
+  // v286 — COMPRA DIVIDIDA em 2 fornecedores (ordem do dono 03/12, item 1): cada parte guarda a origem
+  // INTEIRA do item, mas só responde pela FATIA que ela comprou (_lcFatiaDaParte: D1 mais antigo
+  // primeiro, parte 1 antes da parte 2) — antes, 100 un de um pedido compradas em 60+40, com a parte de
+  // 40 zerada, registravam 100 faltando e a recompra pedia 100.
+  var _ehDiv=_lcEhDividida(l, it);
+  if(_ehDiv) ordem=_lcFatiaDaParte(l, it, _lcDemandaFamilia(l, it).sort(function(a,b){ return _lcD1Estavel(a).localeCompare(_lcD1Estavel(b)); }), qc).sort(function(a,b){ return d1De(a).localeCompare(d1De(b)); }); // v287 — fatia por chave estável; saída só dentro da fatia
   ordem.forEach(function(og){
     var q=parseFloat(og.qtd)||0; if(q<=0) return;
     var usa=Math.min(q,resta); resta=+(resta-usa).toFixed(4);
     var fS=+(q-usa).toFixed(4);
     if(fS>0){
       if(_solEhPseudo(og.orderId)) estoqueFalta=+(estoqueFalta+fS).toFixed(4);
+      // v287 — (2ª revisão independente 03/12) pedido que JÁ SAIU não precisa mais do frasco: o quinhão dele é falta
+      // de ESTOQUE (fica no registro, em saiu[]) — não pede decisão, não alerta e não vira recompra presa a ele.
+      // Só na entrega PARCIAL: com ZERO recebido vale a régua própria do zero (decisão de pessoa), como na v286.
+      else if(qr>0 && _lcJaSaiu(og.orderId)){ estoqueFalta=+(estoqueFalta+fS).toFixed(4); saiuF.push({orderId:og.orderId, orderNum:og.orderNum, qtd:fS}); }
       else aloc.push({orderId:og.orderId, orderNum:og.orderNum, qtd:fS});
     }
   });
   // excedente comprado acima do solicitado é estoque (v164): se o corte coube todo nele, ninguém ficou descoberto
-  var somaOrigem=(it.origem||[]).reduce(function(s,og){ return s+(parseFloat(og.qtd)||0); },0);
+  var somaOrigem=(it.origem||[]).reduce(function(s,og){ return s+(parseFloat(og&&og.qtd)||0); },0);
   if(qc>somaOrigem && !aloc.length && estoqueFalta<=0) estoqueFalta=+Math.min(falta, qc-somaOrigem).toFixed(4);
+  if(saiuF.length && !aloc.length && estoqueFalta<falta) estoqueFalta=+falta.toFixed(4); // v287 — nenhum pedido descoberto: o faltante inteiro é estoque (excedente + quinhão de quem já saiu)
+  // v286 — compra dividida: o que faltou além da fatia desta parte é excedente (estoque) — o registro fecha com o faltante
+  if(_ehDiv){ var _atrDiv=aloc.reduce(function(sm,a){ return sm+(parseFloat(a.qtd)||0); },0)+estoqueFalta; if(falta-_atrDiv>0.0001) estoqueFalta=+(estoqueFalta+(falta-_atrDiv)).toFixed(4); }
   // v218 — o registro agora roda no FÍSICO e de novo na conciliação: se o faltante NÃO MUDOU e já
   // existe decisão tomada (re-solicitado / sem recompra), a decisão SOBREVIVE ao re-registro —
   // só faltante novo ou de quantidade diferente reabre a decisão.
   var _prevFalt=c.recebFaltante, _resAtual=c.recebFaltanteRes;
   var _mesmoFalt=_prevFalt && Math.abs((parseFloat(_prevFalt.qtd)||0)-falta)<0.001;
-  c.recebFaltante={ qtd:falta, aloc:aloc, estoqueQtd:estoqueFalta, em:(_mesmoFalt&&_prevFalt.em)||now, por:(_mesmoFalt&&_prevFalt.por)||((currentUser&&currentUser.name)||'') };
+  // v287 — A DISTRIBUIÇÃO É FOTOGRAFIA DA CONFERÊNCIA (revisão independente 03/12): o mesmo faltante, re-registrado
+  // na conciliação, mantém o rateio já gravado — com ou sem decisão. A previsão de envio é editável; refazer a conta
+  // dias depois trocaria o pedido descoberto depois de o estoque já ter separado pelo rateio anterior, e mudaria a
+  // base de decisão já tomada. Só faltante novo ou de quantidade diferente é redistribuído, pelo critério atual.
+  // Sem decisão de pessoa, a fotografia só vale enquanto a ORIGEM do item for a mesma da conferência (assinatura
+  // pedido:quantidade gravada no registro): pedido que entrou, saiu ou mudou de quantidade na origem refaz a conta,
+  // como sempre fez. Registro anterior à v287 (sem assinatura) e sem decisão também refaz.
+  var _sigOg=ordem.map(function(og){ return String(og.orderId)+':'+(parseFloat(og.qtd)||0); }).sort().join('|');
+  var _decPessoa=!!(_resAtual && _resAtual.por!=='Sistema');
+  var _congela=_mesmoFalt && Array.isArray(_prevFalt.aloc) && (_decPessoa || (_prevFalt.og!=null && _prevFalt.og===_sigOg));
+  if(_congela){ aloc=_prevFalt.aloc; estoqueFalta=parseFloat(_prevFalt.estoqueQtd)||0; saiuF=Array.isArray(_prevFalt.saiu)?_prevFalt.saiu:[]; _sigOg=(_prevFalt.og!=null?_prevFalt.og:_sigOg); }
+  c.recebFaltante={ qtd:falta, aloc:aloc, estoqueQtd:estoqueFalta, og:_sigOg, em:(_mesmoFalt&&_prevFalt.em)||now, por:(_mesmoFalt&&_prevFalt.por)||((currentUser&&currentUser.name)||'') }; // v287 — og: assinatura da origem distribuída
+  if(saiuF.length) c.recebFaltante.saiu=saiuF; // v287 — rastro: quinhão de pedido que já tinha saído (contado como estoque)
   // v210 — AS 3 QUANTIDADES (regra do dono 14/08: solicitada / comprada / recebida): se NENHUM
   // pedido ficou descoberto, a quantidade SOLICITADA foi atendida — o corte coube no excedente
   // comprado p/ estoque. O item aparece em "Recebidos a menos" (registro), mas JÁ RESOLVIDO como
   // "sem recompra" AUTOMÁTICO — sem decisão pendente e sem entrar na próxima lista. Com pedido
   // descoberto, qualquer resolução antiga é limpa (a decisão volta a ser necessária) — EXCETO se o
   // faltante é o MESMO e a decisão já foi tomada (v218).
-  if(!aloc.length){ c.recebFaltanteRes=(_mesmoFalt&&_resAtual)||{ acao:'sem_recompra', motivo:'Automático: quantidade SOLICITADA já atendida — o faltante é só do excedente comprado para estoque', em:now, por:'Sistema' }; }
-  else if(_mesmoFalt && _resAtual){ c.recebFaltanteRes=_resAtual; }
+  if(!aloc.length){ c.recebFaltanteRes=(_mesmoFalt&&_resAtual)||{ acao:'sem_recompra', motivo:(saiuF.length?'Automático: nenhum pedido em aberto ficou descoberto — o faltante coube a pedido que já saiu ('+saiuF.map(function(x){ return x.orderNum||x.orderId; }).join(', ')+') e ao estoque':'Automático: quantidade SOLICITADA já atendida — o faltante é só do excedente comprado para estoque'), em:now, por:'Sistema' }; }
+  else if(_mesmoFalt && _resAtual && _resAtual.por!=='Sistema'){ c.recebFaltanteRes=_resAtual; } // v287 — decisão automática não vale com pedido descoberto
   else { delete c.recebFaltanteRes; }
   try{ _rmFaltCache.map=null; }catch(_e){}
   aloc.forEach(function(a){
+    if(!a || !((parseFloat(a.qtd)||0)>0.0001)) return; // v287 — quinhão já coberto não gera linha de auditoria
     var o=(orders||[]).find(function(x){ return String(x.id)===String(a.orderId); });
-    if(o){ try{ addAudit(o,'compras','recebido a menos','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': faltaram '+a.qtd.toLocaleString('pt-BR')+' '+(it.unidade||'')+' na entrega (rateio por D1) — gerenciar em Solicitação de Compra › Recebidos a menos'); }catch(_e){} }
+    if(o){ try{ addAudit(o,'compras','recebido a menos','', (it.codigo?it.codigo+' ':'')+(it.nome||'')+': faltaram '+a.qtd.toLocaleString('pt-BR')+' '+(it.unidade||'')+' na entrega (distribuição pela data de saída) — gerenciar em Solicitação de Compra › Recebidos a menos'); }catch(_e){} }
   });
 }
 // ══ v194 — CUSTOS QUE SOMAM POR FORA (regra do dono 05/08) ═══════════════════════════════════
@@ -20479,7 +21079,7 @@ function _pcDeParaGravar(insumoId, cProd, unNF, fator, kit){
     var cnpj=String((_pcXml&&_pcXml.emitCnpj)||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
     if(!cnpj){ var pc=(pedidosCompra||[]).find(function(p){ return p.id===_pcRecebId; }); cnpj=String((pc&&pc.nfXml&&pc.nfXml.emitCnpj)||'').toUpperCase().replace(/[^0-9A-Z]/g,''); }
     if(!cnpj || !insumoId || !cProd || !(fator>0)) return;
-    var ins=(insumos||[]).find(function(i){ return i && String(i.id)===String(insumoId); }); if(!ins) return;
+    var ins=(insumos||[]).find(function(i){ return i && String(i.id)===_lcIdInsumo(insumoId); }); if(!ins) return;
     ins.deParaNF=(ins.deParaNF||[]).filter(function(m){ return !(String(m.cnpj||'').toUpperCase().replace(/[^0-9A-Z]/g,'')===cnpj && String(m.cProd)===String(cProd)); });
     ins.deParaNF.push({ cnpj:cnpj, cProd:String(cProd), un:String(unNF||''), fator:+(+fator).toFixed(6), kit:!!kit, em:Date.now(), por:(currentUser&&currentUser.name)||'' }); // v207 — kit memorizado: o automático refaz o vínculo como KIT
   }catch(_e){}
@@ -20560,7 +21160,7 @@ function _pcVincDesfazer(i){
   try{
     var cnpj=String((_pcXml&&_pcXml.emitCnpj)||'').toUpperCase().replace(/[^0-9A-Z]/g,'');
     if(!cnpj){ var _pcM=(pedidosCompra||[]).find(function(p){ return p.id===_pcRecebId; }); cnpj=String((_pcM&&_pcM.nfXml&&_pcM.nfXml.emitCnpj)||'').toUpperCase().replace(/[^0-9A-Z]/g,''); }
-    var ins=(insumos||[]).find(function(x){ return x && r.itemId!=null && String(x.id)===String(r.itemId); });
+    var ins=(insumos||[]).find(function(x){ return x && r.itemId!=null && String(x.id)===_lcIdInsumo(r.itemId); });
     if(ins && cnpj && (ins.deParaNF||[]).length){
       var cods=partes.map(function(p){ return String(p.cod||''); }).filter(Boolean);
       ins.deParaNF=ins.deParaNF.filter(function(m){ return !(String(m.cnpj||'').toUpperCase().replace(/[^0-9A-Z]/g,'')===cnpj && cods.indexOf(String(m.cProd))>=0); });
@@ -21522,7 +22122,7 @@ function _pcConciliarSemConta(levaIn, nDiv){
     if(_cnpjL){
       var _aprende=function(insumoId, cProd, unNF, fator){
         if(!insumoId || !cProd || !(fator>0)) return;
-        var ins=(insumos||[]).find(function(i){ return i && String(i.id)===String(insumoId); }); if(!ins) return;
+        var ins=(insumos||[]).find(function(i){ return i && String(i.id)===_lcIdInsumo(insumoId); }); if(!ins) return;
         ins.deParaNF=(ins.deParaNF||[]).filter(function(m){ return !(String(m.cnpj||'').toUpperCase().replace(/[^0-9A-Z]/g,'')===_cnpjL && String(m.cProd)===String(cProd)); });
         ins.deParaNF.push({ cnpj:_cnpjL, cProd:String(cProd), un:String(unNF||''), fator:+(+fator).toFixed(6), em:now, por:(currentUser&&currentUser.name)||'' });
       };
@@ -21682,7 +22282,7 @@ function saveRecebimento(){
       if(_cnpjL){
         var _aprende=function(insumoId, cProd, unNF, fator){
           if(!insumoId || !cProd || !(fator>0)) return;
-          var ins=(insumos||[]).find(function(i){ return i && String(i.id)===String(insumoId); }); if(!ins) return;
+          var ins=(insumos||[]).find(function(i){ return i && String(i.id)===_lcIdInsumo(insumoId); }); if(!ins) return;
           ins.deParaNF=(ins.deParaNF||[]).filter(function(m){ return !(String(m.cnpj||'').toUpperCase().replace(/[^0-9A-Z]/g,'')===_cnpjL && String(m.cProd)===String(cProd)); });
           ins.deParaNF.push({ cnpj:_cnpjL, cProd:String(cProd), un:String(unNF||''), fator:+(+fator).toFixed(6), em:now, por:(currentUser&&currentUser.name)||'' });
         };
@@ -35890,8 +36490,15 @@ function editMetaInline(el, key){
   inp.type='number'; inp.min='0'; inp.step='0.01';
   inp.value=cur||'';
   inp.style.cssText='width:120px;font-size:13px;padding:3px 6px;border-radius:4px;border:1px solid var(--text-info)';
-  inp.onblur=()=>{ saveMetaInline(key,inp.value); };
-  inp.onkeydown=(e)=>{ if(e.key==='Enter') inp.blur(); if(e.key==='Escape'){inp.blur();} };
+  // v286 — ordem do dono 03/12 (item 5): só grava quando o valor MUDOU; Esc cancela. Antes, clicar no
+  // campo e sair (ou apertar Esc) gravava a meta como 0 e disparava gravação sem necessidade.
+  let _cancelou=false;
+  inp.onblur=()=>{
+    const novo=parseFloat(inp.value)||0;
+    if(_cancelou || String(inp.value).trim()==='' && cur===0 || Math.abs(novo-cur)<0.005){ try{ renderMetas(); }catch(_e){} return; }
+    saveMetaInline(key,inp.value);
+  };
+  inp.onkeydown=(e)=>{ if(e.key==='Enter') inp.blur(); if(e.key==='Escape'){ _cancelou=true; inp.blur(); } };
   el.replaceWith(inp);
   inp.focus(); inp.select();
 }
@@ -36048,12 +36655,17 @@ function renderMetasEquipe(mes, receitaMes){
     const e=(vendMap[aid]=vendMap[aid]||{val:0,anest:0,linha:0});
     e.val+=vv; if((o.linha||'personalizada')==='anestesico') e.anest+=vv; else e.linha+=vv; });
   (users||[]).forEach(u=>{ if(u&&u.id!=null&&(parseFloat(metasMensais['vendedor_'+u.id+'_'+mes])||0)>0&&!(u.id in vendMap)) vendMap[u.id]={val:0,anest:0,linha:0}; });
+  // v285 — pedido do dono 03/12: a tabela lista TODOS os colaboradores do comercial, mesmo sem venda
+  // no mês, para a meta poder ser definida antes da primeira venda. Universo = o mesmo da lista
+  // "Atendente" do pedido (onEquipePedidoChange): perfis atendente, coordenador comercial, diretor
+  // comercial e SDR, ativos. Inativo só aparece se vendeu ou tem meta no mês (regras acima).
+  (users||[]).forEach(u=>{ if(u&&u.id!=null&&u.ativo!==false&&['atendente','coordenador_comercial','diretor_comercial','sdr'].includes(u.perfil)&&!(u.id in vendMap)) vendMap[u.id]={val:0,anest:0,linha:0}; });
   const vendRows=Object.entries(vendMap).map(([aid,vs])=>{
     const u=users.find(x=>String(x.id)===String(aid));
     const vkey=aid?('vendedor_'+aid+'_'+mes):null;
     const vmeta=vkey?(parseFloat(metasMensais[vkey])||0):0;
     return{aid, vkey, nome:u?u.name:(aid?'(id '+aid+')':'(sem vendedor)'), val:vs.val, anest:vs.anest, linha:vs.linha, meta:vmeta, pct:vmeta>0?vs.val/vmeta*100:0};
-  }).sort((a,b)=>b.val-a.val);
+  }).sort((a,b)=>(b.val-a.val)||String(a.nome||'').localeCompare(String(b.nome||''),'pt-BR')); // v285 — sem venda: ordem alfabética
   const vendTotMeta=vendRows.reduce((s,v)=>s+v.meta,0);
   const vendTotReal=vendRows.reduce((s,v)=>s+v.val,0);
   const vendTotAnest=vendRows.reduce((s,v)=>s+v.anest,0);
@@ -36128,7 +36740,7 @@ function renderMetasEquipe(mes, receitaMes){
             <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right">${v.vkey?mkEditableVal(v.vkey,v.meta,isAdm):'—'}</td>
             <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right;color:var(--text-secondary)">${v.anest>0?fmtMoney(v.anest):'—'}</td>
             <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right;color:var(--text-secondary)">${v.linha>0?fmtMoney(v.linha):'—'}</td>
-            <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right;font-weight:500;color:var(--st-ok-tx)">${fmtMoney(v.val)}</td>
+            <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right;font-weight:500;color:${v.val>0?'var(--st-ok-tx)':'var(--text-tertiary)'}">${fmtMoney(v.val)}</td>
             <td style="padding:6px 12px;border-bottom:.5px solid var(--border);min-width:160px">${v.meta>0?mkProgress(v.pct,corV):'<span style="font-size:10px;color:var(--text-tertiary)">sem meta</span>'}</td>
             <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right;font-weight:600;color:${corV}">${v.meta>0?Math.round(v.pct)+'%':'—'}</td>
             <td style="padding:6px 12px;border-bottom:.5px solid var(--border);text-align:right;color:var(--text-secondary)">${v.meta>0?fmtMoney(Math.max(0,v.meta-v.val)):'—'}</td>
@@ -36146,7 +36758,7 @@ function renderMetasEquipe(mes, receitaMes){
         <td style="padding:6px 12px;text-align:right;font-weight:600">${vendTotMeta>0?fmtMoney(Math.max(0,vendTotMeta-vendTotReal)):'—'}</td>
       </tr></tfoot>
     </table></div>
-    <div style="margin-top:4px;font-size:10.5px;color:var(--text-tertiary)">Vendedor = quem está no pedido (atendente). A meta por vendedor é independente da meta por equipe — as duas tabelas fatiam o mesmo realizado do mês. Anestésico + Linhas = Realizado (a linha do pedido define a coluna).</div>`;
+    <div style="margin-top:4px;font-size:10.5px;color:var(--text-tertiary)">Vendedor = quem está no pedido (atendente). Aparecem todos os colaboradores do comercial ativos, mesmo sem venda no mês. A meta por vendedor é independente da meta por equipe — as duas tabelas fatiam o mesmo realizado do mês. Anestésico + Linhas = Realizado (a linha do pedido define a coluna).</div>`;
 }
 
 // ── Bloco 3: Tipo de Pedido ──────────────────────────────
